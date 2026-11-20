@@ -4,6 +4,10 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v48 — Castle Prison.** Individual cells now support occupied, open and key-block variants, original bar artwork, prisoner movement and animation, and separate dialogue/save state. Jail selection follows the recovered section, orientation and door-mask rules. The 48 automated tests passed, including a 240-seed prison sweep; Pezo's movement and dialogue were observed in Azahar. Large-room camera behavior, screen seams and exact GameMaker random sequences still differ or remain unverified: this is not complete fidelity. See [the detailed audit](docs/FIDELITY-V48.md).
+
+The current game uses **save format 36** and requires a new game; player profiles are retained. Download [doi3ds.3dsx](doi3ds.3dsx). Rebuildable native sources and assets are now under [3ds/](3ds/README.md); build from that directory with devkitPro. Older build notes below describe previous versions.
+
 v45 improves locked-door detection for offset approaches on all four sides and both floors, and explains shutter and Treasure Key requirements. Rooms with two heights retain both wall layers during stair travel; Link draws on the upper layer while using the steps. The 47 automated tests passed; visual verification of the stair rendering on emulator or hardware remains outstanding.
 
 v44 keeps pots out of doorway arrivals on the matching floor. Face Zora's pond and press Interact to trade; Zora shows the prize and keeps your gems untouched if it won't fit. Link can lift and throw placed bombs, bombs made by the Bomb Rod, and red bombs from Hinox and Agahnim. Zirro's bombs remain projectiles that explode on impact. The 47 automated tests passed.

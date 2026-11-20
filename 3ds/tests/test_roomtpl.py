@@ -1,0 +1,368 @@
+import struct
+import subprocess
+import tempfile
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'tools'))
+import export_roomtpl  # noqa: E402
+
+
+def template(w, h, blocks=(), zones=(), pots=()):
+    obj = lambda x, y, ww, hh: {'x': x, 'y': y, 'width': ww, 'height': hh}
+    return {'width': w, 'height': h, 'RoomTransformationsAllowed': [True, False] + [True] * 6,
+            'Water': [obj(*b) for b in blocks], 'WallsUpper': [obj(0, 0, 24, 24)],
+            'Sections': [{'Enemies': [obj(*z) for z in zones], 'Pots': [obj(*q) for q in pots]}]}
+
+
+class PackTest(unittest.TestCase):
+    def test_pack_layout(self):
+        classes = [[[template(256, 256, [(48, 48, 32, 40)], [(64, 64, 128, 64)], [(88, 96, 16, 16)])]], [], [], []]
+        data, kept = export_roomtpl.pack(classes)
+        self.assertEqual(kept, 1)
+        self.assertEqual(data[:4], b'DOIT')
+        w, h, mask, nb, nz, npr = struct.unpack_from('<3B3H', data, 9)
+        self.assertEqual((w, h, mask, nb, nz, npr), (1, 1, 0b11111101, 1, 1, 1))
+        self.assertEqual(struct.unpack_from('<4HBB', data, 18 + 32), (48, 48, 32, 40, 1, 0))
+        self.assertEqual(struct.unpack_from('<2HBBH', data, 18 + 32 + 18), (88, 96, 0, 0, 0))
+
+    def test_typed_terrain_and_legacy_reader(self):
+        obj = lambda x: {'x': x, 'y': 48, 'width': 16, 'height': 16}
+        item = template(256, 256)
+        item.update({'Water': [obj(32)], 'Pit': [obj(64)], 'Holes': [obj(96)], 'Spikes': [obj(128)], 'CarpetsFull': [obj(160)],
+                     'RoomTransformationsAllowed': [True] + [False] * 7})
+        item['Sections'][0]['Monuments'] = [obj(192)]
+        item['FloorObjs'] = [dict(obj(224), gid=49)]
+        v4, _ = export_roomtpl.pack([[[item]]])
+        header = struct.pack('<4sHBH3B3H', b'DOIT', 2, 4, 1, 1, 1, 1, 1, 0, 0)
+        v2 = header + struct.pack('<4H', 32, 48, 16, 16) + struct.pack('<3H', 0, 0, 0)
+        runner = r'''
+#include "roomtpl.h"
+#include <stdio.h>
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1]) || !roomtpl_pick(0, 1, 1, 3, 0, 0, &s)) return 1;
+    for (int i = 0; i < s.nblocks; i++) printf("%d:%d:%d ", s.blocks[i].kind, s.blocks[i].x, s.blocks[i].y);
+    roomtpl_unload(); return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            for name, data, expected in [('v4', v4, '1:32:40 2:64:40 3:96:40 4:128:40 5:160:40 6:192:40 7:224:40 '),
+                                         ('v2', v2, '0:32:40 ')]:
+                (tmp / name).write_bytes(data)
+                self.assertEqual(subprocess.check_output([str(tmp / 'test'), str(tmp / name)], text=True), expected)
+            # A leftward belt rotates and mirrors along with its template.
+            for transform, direction in enumerate((7, 8, 7, 8, 9, 9, 10, 10)):
+                item['RoomTransformationsAllowed'] = [i == transform for i in range(8)]
+                rotated, _ = export_roomtpl.pack([[[item]]])
+                (tmp / 'rotated').write_bytes(rotated)
+                result = subprocess.check_output([str(tmp / 'test'), str(tmp / 'rotated')], text=True)
+                self.assertEqual(int(result.split()[-1].split(':')[0]), direction)
+
+    def test_source_wall_faces_rotate_with_geometry(self):
+        item = template(256, 256)
+        item['WallsUpper'] = [{'x': 40, 'y': 16, 'width': 176, 'height': 24, 'gid': 32},
+                              {'x': 16, 'y': 16, 'width': 24, 'height': 24, 'gid': 11}]
+        item['WallsLower'] = [{'x': 72, 'y': 64, 'width': 24, 'height': 24, 'gid': 24}]
+        runner = r'''
+#include "roomtpl.h"
+#include <stdio.h>
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1]) || !roomtpl_pick(0, 1, 1, 17, 0, 0, &s) || s.nblocks != 3) return 1;
+    for (int i = 0; i < 3; i++) {
+        RtRect b = s.blocks[i];
+        printf("%d %d %d %d %d\n", b.x, b.y, b.w, b.h, b.kind);
+    }
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            for transform, expected in (
+                (0, [(40, 8, 176, 24, 114), (16, 8, 24, 24, 106), (72, 56, 24, 24, 123)]),
+                (1, [(40, 8, 176, 24, 114), (216, 8, 24, 24, 107), (160, 56, 24, 24, 122)]),
+                (4, [(16, 32, 24, 176, 117), (16, 8, 24, 24, 106), (64, 64, 24, 24, 125)]),
+            ):
+                item['RoomTransformationsAllowed'] = [i == transform for i in range(8)]
+                data, _ = export_roomtpl.pack([[[item]]])
+                (tmp / 'data').write_bytes(data)
+                out = subprocess.check_output([str(tmp / 'test'), str(tmp / 'data')], text=True)
+                self.assertEqual([tuple(map(int, line.split())) for line in out.splitlines()], expected)
+
+    def test_all_ten_classes_and_inner_wall_kinds(self):
+        item = template(256, 256)
+        obj = lambda x, gid=None, **kw: dict({'x': x, 'y': 48, 'width': 16, 'height': 16}, **({'gid': gid} if gid is not None else {}), **kw)
+        item['WallsCommon'] = [obj(32), obj(48, 33), obj(64, 43), obj(80, 44),
+                               obj(96, 43, properties=[{'name': 'Switch'}])]
+        data, count = export_roomtpl.pack([[] for _ in range(9)] + [[[item]]])
+        self.assertEqual((count, data[6]), (1, 10))
+        header = 7 + 9 * 2 + 2
+        self.assertEqual(struct.unpack_from('<3B3H', data, header)[3], 4)
+        self.assertEqual([data[header + 9 + 32 + i * 10 + 8] for i in range(4)], [29, 104, 29, 105])
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    return argc != 2 || !roomtpl_load(argv[1]) || roomtpl_count(9) != 1 ||
+           !roomtpl_pick_index(9, 0, 1, 1, 0, 0, &s) || s.nblocks != 4 ||
+           s.blocks[0].kind != RT_INNER_WALL || s.blocks[3].kind != RT_PUSH_SWITCH;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            (tmp / 'data').write_bytes(data)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data')], check=True)
+
+    def test_special_selection_uses_kind_and_door_orientation(self):
+        runner = r'''
+#include "roomtpl.h"
+#include <string.h>
+int main(int argc, char **argv) {
+    RoomShapes a, b;
+    if (argc != 2 || !roomtpl_load(argv[1])) return 1;
+    const int subclasses[] = {0, 1, 2, 3};
+    const int doors[] = {2048, 256, 32, 4};
+    for (int i = 0; i < 4; i++) for (int d = 0; d < 4; d++) {
+        if (!roomtpl_pick_special(subclasses[i], doors[d], 123, &a) ||
+            !roomtpl_pick_special(subclasses[i], doors[d], 123, &b) ||
+            memcmp(&a, &b, sizeof a)) return 2;
+        if (subclasses[i] == 0) {
+            int water = 0;
+            for (int n = 0; n < a.nblocks; n++) if (a.blocks[n].kind == RT_WATER) water++;
+            if (!water) return 3;
+        }
+    }
+    if (roomtpl_pick_special(99, 32, 123, &a) || roomtpl_pick_special(0, 0, 123, &a)) return 4;
+    roomtpl_unload();
+    if (roomtpl_pick_special(0, 32, 123, &a)) return 5;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(HERE.parent / 'romfs/roomtpl.bin')], check=True)
+
+    def test_section_models_are_selected_for_original_section_families(self):
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1])) return 1;
+    for (int section = 1; section <= 30; section++) {
+        int found = 0;
+        for (int bit = 0; bit < 24; bit++)
+            if (roomtpl_pick_section(section, false, 1u << bit, 100, &s)) { found = 1; break; }
+        if (!found) return 2;
+    }
+    if (!roomtpl_pick_section(21, true, 32, 1, &s)) return 3;
+    if (roomtpl_pick_section(1, true, 32, 1, &s)) return 4;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(HERE.parent / 'romfs/roomtpl.bin')], check=True)
+
+    def test_section_segments_and_crystals_keep_their_section_and_shift(self):
+        item = template(256, 256)
+        item['RoomTransformationsAllowed'] = [True] + [False] * 7
+        obj = lambda x, shift: {'x': x, 'y': 48, 'width': 8, 'height': 32,
+                                'properties': [{'name': 'SB', 'value': shift}]}
+        crystal = lambda x: {'x': x, 'y': 80, 'width': 16, 'height': 16}
+        item['Sections'] = [{}, {'SectionWalls': [obj(32, 'R')], 'Crystals': [crystal(64)]},
+                           {'SectionWalls': [obj(128, 'L')], 'Crystals': [crystal(160)]}]
+        data, _ = export_roomtpl.pack([[[item]]])
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1])) return 1;
+    if (!roomtpl_pick_for_section(0, 1, 1, 1, 0, 0, 1, &s) || s.nblocks != 2) return 2;
+    if (s.blocks[0].kind != RT_SECTION_WALL || s.blocks[0].x != 32 || s.blocks[0].w != 16 ||
+        s.blocks[1].kind != RT_SECTION_CRYSTAL || s.blocks[1].x != 64) return 3;
+    if (!roomtpl_pick_for_section(0, 1, 1, 1, 0, 0, 2, &s) || s.nblocks != 2 ||
+        s.blocks[0].x != 120 || s.blocks[0].w != 16 || s.blocks[1].x != 160) return 4;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            (tmp / 'data').write_bytes(data)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data')], check=True)
+
+    def test_bridges_rotate_and_continue_across_screen_boundaries(self):
+        item = template(512, 512)
+        item['RoomTransformationsAllowed'] = [True] + [False] * 7
+        item['Objs'] = [{'x': 152, 'y': 240, 'width': 288, 'height': 32, 'gid': 300},
+                        {'x': 112, 'y': 72, 'width': 32, 'height': 160, 'gid': 301}]
+        data, _ = export_roomtpl.pack([[[item]]])
+        item['RoomTransformationsAllowed'] = [False] * 4 + [True] + [False] * 3
+        rotated, _ = export_roomtpl.pack([[[item]]])
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 3 || !roomtpl_load(argv[1])) return 1;
+    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+        if (!roomtpl_pick_index(0, 0, 2, 2, x, y, &s)) return 2;
+        int horizontal = 0, vertical = 0;
+        for (int i = 0; i < s.nblocks; i++) {
+            if (s.blocks[i].kind == RT_BRIDGE_H) {
+                horizontal++;
+                if (y == 0 && (s.blocks[i].y != 210 || s.blocks[i].h != 28)) return 3;
+                if (y == 1 && (s.blocks[i].y != -14 || s.blocks[i].h != 28)) return 4;
+            }
+            if (s.blocks[i].kind == RT_BRIDGE_V) vertical++;
+        }
+        if (horizontal != 1 || vertical != (x == 0 && y == 0)) return 5;
+    }
+    if (!roomtpl_load(argv[2])) return 6;
+    int rotated_vertical = 0, rotated_horizontal = 0;
+    for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+        if (!roomtpl_pick(0, 2, 2, 7, x, y, &s)) return 7;
+        for (int i = 0; i < s.nblocks; i++) {
+            if (s.blocks[i].kind == RT_BRIDGE_V) rotated_vertical++;
+            if (s.blocks[i].kind == RT_BRIDGE_H) rotated_horizontal++;
+        }
+    }
+    if (!rotated_vertical || !rotated_horizontal) return 8;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            (tmp / 'data').write_bytes(data)
+            (tmp / 'rotated').write_bytes(rotated)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data'), str(tmp / 'rotated')], check=True)
+
+    def test_rolling_spikes_rotate_with_room(self):
+        item = template(256, 256)
+        item['Sections'][0]['RollingSpikes'] = [{'x': 32, 'y': 48, 'width': 16, 'height': 48, 'gid': 219}]
+        runner = r'''
+#include "roomtpl.h"
+#include <stdio.h>
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1]) || !roomtpl_pick(0, 1, 1, 3, 0, 0, &s)) return 1;
+    printf("%d:%d:%d", s.blocks[0].kind, s.blocks[0].w, s.blocks[0].h);
+    roomtpl_unload(); return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'), str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            for transform in range(8):
+                item['RoomTransformationsAllowed'] = [i == transform for i in range(8)]
+                data, _ = export_roomtpl.pack([[[item]]])
+                (tmp / 'data').write_bytes(data)
+                out = subprocess.check_output([str(tmp / 'test'), str(tmp / 'data')], text=True)
+                self.assertEqual(out, '12:16:48' if transform < 4 else '13:48:16')
+
+    def test_rotated_jail_is_selected_after_room_transform(self):
+        item = template(256, 256)
+        item['Sections'][0]['Jails'] = [
+            dict(x=48, y=48, width=112, height=40, rotation=180)]
+        runner = r"""
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if(argc!=2 || !roomtpl_load(argv[1])) return 1;
+    if(!roomtpl_pick(0,1,1,3,0,0,&s)) return 2;
+    int count=0;
+    for(int i=0;i<s.nblocks;i++) count += s.blocks[i].kind==RT_PRISONER_JAIL;
+    return count!=1;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-I', str(HERE.parent / 'source'), str(tmp / 'test.c'),
+                            str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            item['RoomTransformationsAllowed'] = [False, False, True] + [False] * 5
+            data, _ = export_roomtpl.pack([[[item]]])
+            (tmp / 'data').write_bytes(data)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data')], check=True)
+
+    def test_fixed_template_selection(self):
+        a = template(256, 256, [(32, 48, 16, 16)])
+        b = template(256, 256, [(96, 48, 16, 16)])
+        a['RoomTransformationsAllowed'] = b['RoomTransformationsAllowed'] = [True] + [False] * 7
+        a['DoorCode'] = [1] + [0] * 7
+        b['DoorCode'] = [4] + [0] * 7
+        data, _ = export_roomtpl.pack([[[a, b]]])
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1])) return 1;
+    if (!roomtpl_pick_index(0, 1, 1, 1, 0, 0, &s) || s.nblocks != 1 || s.blocks[0].x != 96) return 2;
+    if (roomtpl_pick_index(0, 2, 1, 1, 0, 0, &s)) return 3;
+    if (!roomtpl_pick_with_doors(0, 1, 1, 5, 0, 0, 4, &s) || s.nblocks != 1 || s.blocks[0].x != 96) return 4;
+    if (roomtpl_pick_with_doors(0, 1, 1, 5, 0, 0, 5, &s)) return 5;
+    roomtpl_unload(); return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'data').write_bytes(data)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'), str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data')], check=True)
+
+    def test_lower_floor_and_stairs_follow_room_rotation(self):
+        item = template(256, 256)
+        item['LowerFloor'] = [{'x': 40, 'y': 48, 'width': 80, 'height': 72}]
+        item['Stairs'] = [{'x': 48, 'y': 104, 'width': 32, 'height': 24, 'gid': 5}]
+        item['RoomTransformationsAllowed'] = [False] * 4 + [True] + [False] * 3
+        data, _ = export_roomtpl.pack([[[item]]])
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    RoomShapes s;
+    if (argc != 2 || !roomtpl_load(argv[1]) || !roomtpl_pick(0, 1, 1, 3, 0, 0, &s) || s.nblocks != 2) return 1;
+    RtRect a = s.blocks[0], b = s.blocks[1];
+    return !(a.kind == RT_LOWER_FLOOR && a.x == 48 && a.y == 32 && a.w == 72 && a.h == 80 &&
+             b.kind == RT_STAIR_LOW_LEFT && b.x == 104 && b.y == 40 && b.w == 24 && b.h == 32);
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'test.c').write_text(runner)
+            (tmp / 'data').write_bytes(data)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data')], check=True)
+
+    def test_rejects_bad_size(self):
+        with self.assertRaises(ValueError):
+            export_roomtpl.pack([[[template(256 * 9, 256)]], [], [], []])
+
+
+if __name__ == '__main__':
+    unittest.main()

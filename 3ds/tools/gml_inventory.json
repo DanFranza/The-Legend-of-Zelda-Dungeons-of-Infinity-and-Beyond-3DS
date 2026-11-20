@@ -1,0 +1,1136 @@
+{
+ "files": {
+  "Bari": [
+   "Bari_UpdateDir"
+  ],
+  "Buzz": [
+   "Buzz_UpdateDir"
+  ],
+  "BuzzBlob": [
+   "BuzzBlob_UpdateDir"
+  ],
+  "Crab": [
+   "Crab_UpdateDir"
+  ],
+  "DialogueBoxes": [
+   "MsgBox",
+   "DialogueCycle"
+  ],
+  "EyeGore": [
+   "Eyegore_UpdateDir"
+  ],
+  "Gibdo": [
+   "Gibdo_UpdateDir"
+  ],
+  "Goriya": [
+   "Goriya_Shoot",
+   "Goriya_UpdateDir"
+  ],
+  "Kodongo": [
+   "Kodongo_UpdateDir",
+   "Kodongo_Shoot"
+  ],
+  "Poe": [
+   "Poe_Update"
+  ],
+  "Zol": [
+   "Zol_UpdateDir"
+  ],
+  "_Beamos": [
+   "Beamos_Laser_Reset",
+   "Beamos_Laser_Draw",
+   "Beamos_EyeX",
+   "Beamos_EyeY",
+   "Beamos_Laser_Hit",
+   "Beamos_Laser_MinPoint",
+   "Beamos_DestroyLaserLights"
+  ],
+  "_Chicken": [
+   "Chicken_PickNewDir",
+   "Chicken_SetScared",
+   "Chicken_GetDir"
+  ],
+  "_Helmasaur": [
+   "Helmasaur_UpdateDir"
+  ],
+  "_Hinox": [
+   "Hinox_UpdateDir",
+   "Hinox_Shoot"
+  ],
+  "_Hoarder": [
+   "Hoarder_UpdateDir"
+  ],
+  "_Keese": [
+   "Keese_GetSpriteStr"
+  ],
+  "_Octorok": [
+   "Octorok_UpdateDir",
+   "Octorok_Shoot",
+   "Octorok_Shots"
+  ],
+  "_Poker": [
+   "Poker_KeyCheck_Start",
+   "Poker_InitDeck",
+   "Poker_PickCard",
+   "Poker_ResetHeldCards",
+   "Poker_HandValue",
+   "Poker_HandString",
+   "Poker_GetWinAmount",
+   "Poker_CardIndex",
+   "Poker_MoveCardToFront",
+   "Poker_RealValueToIndex"
+  ],
+  "_Poof": [
+   "PoofSound"
+  ],
+  "_Rat": [
+   "Rat_UpdateDir"
+  ],
+  "_RollingSpikes": [
+   "RollingSpikes_SetMaskSprite"
+  ],
+  "_Rope": [
+   "Rope_UpdateDir"
+  ],
+  "_Skeleton": [
+   "Skeleton_UpdateDir"
+  ],
+  "_SnapDragon": [
+   "SnapDragon_UpdateDir"
+  ],
+  "_Soldiers": [
+   "Soldier_UpdateHead",
+   "Soldier_Advanced_UpdateRunningDir",
+   "Soldier_UpdateDir",
+   "Soldier_UpdateWeaponSprite",
+   "Soldier_Simple_LookSideDir"
+  ],
+  "_SwitchBlocks": [
+   "SwitchBlock_SetWalls"
+  ],
+  "_Tektite": [
+   "Tektite_UpdateDir"
+  ],
+  "_Zazak": [
+   "Zazak_Shoot"
+  ],
+  "_Zirro": [
+   "Zirro_Shoot"
+  ],
+  "__Arcade": [
+   "Arcade_SetCam",
+   "Arcade_SetVP",
+   "Arcade_Hiscore_Load",
+   "Arcade_Hiscores_Load",
+   "Arcade_Hiscore_Check"
+  ],
+  "__Arrows": [
+   "Arrows_PickAmount"
+  ],
+  "__Bombs": [
+   "Bomb_CheckLinkDamage",
+   "Bombs_PickAmount"
+  ],
+  "__Boss_Aghanim": [
+   "Aghanim_FacingLinkDir",
+   "Aghanim_SetSprite",
+   "Aghanim_UpdateCharge",
+   "Aghanim_DropBomb",
+   "Aghanim_TakingItems"
+  ],
+  "__Boss_Armos": [
+   "Armos_Waypoints_Set",
+   "Armos_Waypoints_Calculate",
+   "Armos_MoveToWaypoint",
+   "Armos_Last_JumpInit",
+   "Armos_ClampWaypointX",
+   "Armos_ClampWaypointY"
+  ],
+  "__Boss_Lanmola": [
+   "Lanmola_Spawn",
+   "Lanmola_SpawnDelay",
+   "Lanmola_Update",
+   "Lanmola_SectionDestroy"
+  ],
+  "__Boss_Moldorm": [
+   "Moldorm_CheckLinkHit",
+   "Moldorm_PixelRender"
+  ],
+  "__Bow": [
+   "Bow_Set",
+   "Arrow_Create"
+  ],
+  "__CRT": [
+   "CRT_Do",
+   "CRT_Do_Stretch"
+  ],
+  "__Chance": [
+   "Lighting_GetRoomStatus",
+   "Prob",
+   "FlipCoin_Bin",
+   "FlipCoin_Bool"
+  ],
+  "__Chess": [
+   "Board_Reset",
+   "is_on_board",
+   "get_position_king",
+   "move",
+   "get_legal_moves",
+   "_validate_move",
+   "VerifyChecks",
+   "BoardToFen",
+   "FenToBoard",
+   "PromoteStrToPiece",
+   "generate_moves",
+   "get_possible_moves",
+   "generate_moves_captured_only",
+   "is_possible_moves_captured_king",
+   "array_find",
+   "array_equals_",
+   "explode"
+  ],
+  "__Collision": [
+   "Collision_CheckFloorLevel",
+   "ObjCollision",
+   "ObjCollision_Position",
+   "ObjCollision_List",
+   "ObjCollision_Circle",
+   "ObjCollision_Circle_List",
+   "WallCollision",
+   "CheckProjectileCollision"
+  ],
+  "__Coupons": [
+   "Coupon_PickIndex",
+   "Coupon_NewPrice"
+  ],
+  "__CrystalSwitch": [
+   "Crystal_Create",
+   "Crystal_CreateLight",
+   "Crystal_UpdateLightColor"
+  ],
+  "__Cursed": [
+   "GenerateCurse",
+   "Curse_Check",
+   "Curse_CheckTask",
+   "Curse_Done",
+   "Curse_GetItemUncurseMsg"
+  ],
+  "__Curtains": [
+   "Curtain_Reveal"
+  ],
+  "__DS": [
+   "ds_grid_delete_row",
+   "ds_list_finddelete",
+   "ds_list_finddelete_all",
+   "ds_list_create_sequence_shuffled",
+   "ds_list_create_sequence",
+   "array_create_sequence",
+   "array_create_sequence_shuffled"
+  ],
+  "__Decor": [
+   "Decor_Draw",
+   "Decor_Draw_FillWall",
+   "Decor_FillWallFromSegment",
+   "Decor_WallTileLen",
+   "Decor_Wall_GetSegmentStatus",
+   "Decor_Wall_SetSegmentStatus",
+   "LevelCurtainType",
+   "Decor_Monuments_AllowedStyle",
+   "Cracks_MaxAmount",
+   "Decor_MonumentItems"
+  ],
+  "__Doors": [
+   "Dungeon_CreateDoors",
+   "Door_DrawTiles",
+   "Dungeon_InitDoors",
+   "Door_OpenSecretDoor",
+   "Door_SetPassageArea",
+   "Door_GetConnectedPos",
+   "Door_UpdateLights",
+   "Door_LocationToDir",
+   "Door_LocationToOppositeDir"
+  ],
+  "__Dungeon": [
+   "Dungeon_Clear",
+   "Dungeon_CreateStruct_Level",
+   "Dungeon_CreateStruct_Room",
+   "Dungeon_CreateStruct_Door",
+   "Dungeon_InitLevel",
+   "Dungeon_InitSaveLevel",
+   "Dungeon_LoadTemplates",
+   "Dungeon_DestroyLevel",
+   "Dungeon_RoomActivate",
+   "Dungeon_RoomDeActivate",
+   "Dungeon_DestroyUnimportantObjs",
+   "Dungeon_IsBossLevel",
+   "Dungeon_StartDir",
+   "Dungeon_GetRoomIndex",
+   "Dungeon_PickClass",
+   "Dungeon_PickTemplateIndex",
+   "Dungeon_PickTemplateTransformation",
+   "Dungeon_IsSaveLevel"
+  ],
+  "__Dungeon_Draw_Carpets": [
+   "Dungeon_Draw_Carpets",
+   "Dungeon_Draw_CarpetsFull",
+   "Carpet_InvalidDoor",
+   "Carpet_Draw_H",
+   "Carpet_Draw_V",
+   "Carpet_Draw_Full",
+   "Carpet_Draw_Corner",
+   "CornersOnCarpet"
+  ],
+  "__Dungeon_Draw_Ceiling": [
+   "Dungeon_Draw_Ceiling"
+  ],
+  "__Dungeon_Draw_ExtraCeilings": [
+   "Dungeon_Draw_ExtraCeilings"
+  ],
+  "__Dungeon_Draw_FloorObjs": [
+   "Dungeon_Draw_FloorObjs"
+  ],
+  "__Dungeon_Draw_Floors": [
+   "Dungeon_Draw_Floors",
+   "Dungeon_Draw_FloorDecor"
+  ],
+  "__Dungeon_Draw_Holes": [
+   "Dungeon_Draw_Holes"
+  ],
+  "__Dungeon_Draw_Jails": [
+   "Dungeon_Draw_Jail"
+  ],
+  "__Dungeon_Draw_Pit": [
+   "Dungeon_Draw_Pit"
+  ],
+  "__Dungeon_Draw_SpecialObjs": [
+   "Dungeon_Draw_SpecialObjs",
+   "SpawnSwitch",
+   "SpawnWarp",
+   "SpawnWarpDest",
+   "SpawnSpikes",
+   "SpawnMonuments",
+   "SpawnTorches",
+   "SpawnAltar",
+   "SpawnShop",
+   "SpawnSwitchBlocks",
+   "SpawnEnemies",
+   "SpawnRollingSpikes",
+   "SpawnGuruBars",
+   "SpawnMovingSpikeBlocks",
+   "SpawnPots",
+   "SpawnObj",
+   "SpawnTreasureRow",
+   "SpawnKinstone",
+   "SpawnJail",
+   "CheckUsedObj",
+   "PlatformVerify",
+   "AddUsedSpace",
+   "UsedSpaceConflict",
+   "UsedSpaceDelInstSpace",
+   "InSectionArea",
+   "InZone",
+   "InUnusedZone",
+   "TransformObj"
+  ],
+  "__Dungeon_Draw_SpecialObjs_Forced": [
+   "Dungeon_Draw_SpecialObjs_Forced"
+  ],
+  "__Dungeon_Draw_Stairs": [
+   "OnStairs",
+   "Dungeon_Draw_Stairs"
+  ],
+  "__Dungeon_Draw_WallDecor": [
+   "Dungeon_Draw_WallDecor"
+  ],
+  "__Dungeon_Draw_Walls": [
+   "DrawFloorTrim",
+   "Dungeon_Draw_Walls"
+  ],
+  "__Dungeon_Draw_Water": [
+   "Dungeon_Draw_Water",
+   "Dungeon_Draw_Water_Borders"
+  ],
+  "__Enemies": [
+   "Enemies_InitData",
+   "EnemyDataInit",
+   "Enemy_LinkWeaponHit",
+   "Enemy_CheckHit",
+   "Enemy_Attack",
+   "Enemy_Hit_KnockBack",
+   "Enemy_Hit_PushBack",
+   "Enemy_Hit_ShockLink",
+   "Enemy_Destroy",
+   "Enemy_DestroySpawnItem",
+   "Enemy_StopWatchItem_Allowed",
+   "Enemy_PixelRender",
+   "SpawnBoss",
+   "Enemy_UpdateState",
+   "Enemy_UpdateSprite",
+   "Enemy_UpdateV",
+   "Enemy_ShootRedBall",
+   "Enemy_WallCollisionNewDir",
+   "Enemy_LinkInSight",
+   "Enemy_Reset",
+   "Enemy_SetEnergy",
+   "Enemy_GetMaxEnergy",
+   "Enemy_CheckEnergyIndex",
+   "Enemy_TransformUpdate",
+   "Enemy_GoodForSpecialAttack",
+   "Enemy_GoodForTrap",
+   "Enemy_IsWall",
+   "Enemy_IsUnderground",
+   "Enemy_CanBeHidden",
+   "Enemy_IsInvincible",
+   "Enemy_IsObstacle",
+   "Enemy_CanJump",
+   "Enemy_CanFly",
+   "Enemy_DrawShadow",
+   "ItemFromEnemySize",
+   "Enemy_IsBoss"
+  ],
+  "__Error": [
+   "Error",
+   "Error_Spawn"
+  ],
+  "__Fairy": [
+   "Fairy_NewDir"
+  ],
+  "__Food": [
+   "FoodHearts",
+   "Food_PickItem",
+   "Food_PickClass"
+  ],
+  "__Gems": [
+   "Gem_PickIndex",
+   "InitGemPrizes",
+   "GemsInPond",
+   "GetGemCombo"
+  ],
+  "__Gurubar": [
+   "Gurus_GetType",
+   "Gurus_Update"
+  ],
+  "__HUD": [
+   "ScoreText",
+   "HUD_SetPositions",
+   "HUD_DungeonLinkY"
+  ],
+  "__Init": [
+   "INIT",
+   "Data_InitGlobals",
+   "InitLayers",
+   "Data_InitDoorCoordinates",
+   "Data_CreateStruct_DoorCoordinate"
+  ],
+  "__Intro": [
+   "Intro_ShowLink"
+  ],
+  "__Inventory": [
+   "Inventory_InitData",
+   "Inventory_CalculateSlotIndexes",
+   "Inventory_Add",
+   "Inventory_CanAdd",
+   "Inventory_UseItem",
+   "Inventory_DeleteSlot",
+   "Inventory_DeleteItemClass",
+   "Inventory_DeleteItemIndex",
+   "Inventory_CountStackItems",
+   "Inventory_Defrag",
+   "Inventory_MoveSlot",
+   "Inventory_TransferGems",
+   "Inventory_ClearSlot",
+   "Inventory_ClearAll",
+   "Inventory_FindEmptySlot",
+   "Inventory_FindEmptySlot_Gems",
+   "Inventory_ItemClassExists",
+   "Inventory_ItemIndexExists",
+   "Inventory_MaxSlots",
+   "Inventory_MaxSlots_Useable",
+   "Inventory_SlotsPerRow",
+   "Inventory_MaxAmount",
+   "Inventory_CountGemBag",
+   "Inventory_GetPosOffset"
+  ],
+  "__Items": [
+   "ItemDataInit",
+   "Items_InitData",
+   "Item_Name",
+   "Item_Info",
+   "Item_Price",
+   "Item_Price_RoundToNearest",
+   "Item_Allowed",
+   "Item_Get",
+   "Item_GetDialogue",
+   "Item_GetDialogueClass",
+   "Item_Consume",
+   "Item_CanConsume",
+   "Item_CanUse",
+   "ItemSpawn",
+   "ItemExplosion",
+   "ItemExplosionInst_CheckWalls",
+   "ItemDrop",
+   "Item_DropPos",
+   "Item_OverHole",
+   "Item_FallInHole",
+   "Item_CheckPondWater",
+   "Item_CheckWater",
+   "Item_CheckFloorLevelSwitch",
+   "HealthAdd",
+   "HealthCheckSound",
+   "MagicAdd",
+   "MagicUse",
+   "HeartPieceAdd",
+   "Item_PickAvailableIndex",
+   "Probs_RandomItemClass",
+   "Probs_RandomItemClass_Pot",
+   "Item_IsNonDuplicatableClassType",
+   "Item_NonDuplicatableList_Add",
+   "Item_NonDuplicatableList_Remove",
+   "Item_NonDuplicatableList_Find",
+   "Item_SetIndex",
+   "TreasureLimiter_Reset",
+   "TreasureLimiter_Update",
+   "TreasureLimiter_NewLimitCount",
+   "FromAnyTreasure",
+   "FromAnySmallTreasure",
+   "FromAnyLargeTreasure",
+   "FromAnyTreasureChest",
+   "FromAnyStore",
+   "FromAnyKinstone",
+   "Item_HealthBonusStr",
+   "ItemClassFromObjIndex",
+   "ObjIndexFromItemClass",
+   "ObjFromItem",
+   "ItemFromObj",
+   "Item_AmountOffsetX",
+   "Item_Valid"
+  ],
+  "__Kinstones": [
+   "KinstoneMain_SetIndex",
+   "Kinstone_PickIndex",
+   "Kinstone_Update"
+  ],
+  "__Leever": [
+   "Leever_UpdateDir"
+  ],
+  "__Link": [
+   "Link_SetStartingItems",
+   "Link_SetStartingPos",
+   "UpdateState",
+   "UpdateSprites",
+   "Facing_Check",
+   "CheckMoveAssist",
+   "CheckRoomTransition",
+   "CheckDoors",
+   "UnlockDoor",
+   "CheckStairs",
+   "Link_SetAutoMove",
+   "CheckMovingFloor",
+   "CheckHoles",
+   "Interact",
+   "CheckPickupItem",
+   "CheckGravityBall",
+   "LinkThrow",
+   "LinkBounceBack",
+   "CheckEnemies",
+   "ShockLink",
+   "EnemyCanHurtLink",
+   "LinkHit",
+   "LinkEnableFlashing",
+   "CheckSpikes",
+   "CheckItems",
+   "CheckSpecialItems",
+   "UpdateCarryItem",
+   "HoldUpItem",
+   "ATTACK",
+   "DEFENSE",
+   "AttackOrDefenseTooHigh",
+   "MaxAttackPointsThatExist",
+   "MaxDefensePointsThatExist",
+   "Link_UpdateAttackDefence",
+   "InFrontOfLink",
+   "Link_PickupObjPos",
+   "Link_PauseHitFlashingTimer",
+   "Link_PixelRender",
+   "GetLinkWeaponClass",
+   "GetStateName",
+   "Link_LoadCharacterIndex"
+  ],
+  "__Map": [
+   "Map_GenerateRoomSprite",
+   "Map_Init",
+   "Map_UpdateExploredRooms",
+   "Map_Clear",
+   "Map_GetCoordinate_Small"
+  ],
+  "__Menu": [
+   "Menu_StartGame",
+   "Menu_ContinueGame",
+   "Win_Main_Activate",
+   "Win_Main_SetX",
+   "Win_Options_Activate",
+   "Menu_Create",
+   "LetterGrid_Init",
+   "LetterGrid_GetX",
+   "LetterGrid_GetY",
+   "LetterGrid_GetGridX",
+   "LetterGrid_GetGridY",
+   "LetterGrid_DrawCrossHair_H",
+   "LetterGrid_DrawCrossHair_V",
+   "LetterGrid_GetLetter"
+  ],
+  "__Music": [
+   "Music_InitData",
+   "Music_Play",
+   "Music_Stop",
+   "Music_Fade",
+   "_Music_SetGain",
+   "Music_Mute"
+  ],
+  "__NPC": [
+   "NPC_UpdateState",
+   "NPC_SetNextPathIndex",
+   "NPC_UpdateDir",
+   "NPC_SetResponse"
+  ],
+  "__Objects": [
+   "ObjSetY",
+   "ObjPause",
+   "ObjIncAlarms",
+   "ObjSetImageSpeed",
+   "Obj_DrawInWater",
+   "ObjPauseSound",
+   "DirFaceLink",
+   "DirFaceAngle",
+   "DirFacePos",
+   "ObjCenterX",
+   "ObjCenterY",
+   "OppositeDir",
+   "DirAngle",
+   "RandomDir",
+   "DrawMask",
+   "EffectLayer"
+  ],
+  "__Pendants": [
+   "Pendant_Check"
+  ],
+  "__PickupObj": [
+   "PickupObj_RevealContents",
+   "PickupObj_InitThrow",
+   "PickupObj_CheckExplosions",
+   "PickupObj_CheckRoomIndex",
+   "PickupObj_ResetToItem"
+  ],
+  "__PixelRender": [
+   "PixelRender_Init",
+   "Lighting_CreateLight",
+   "Lighting_DestroyLight",
+   "PixelRender_Dim",
+   "PixelRender",
+   "Lighting_UpdateLinkLight",
+   "Lighting_UpdateLight_Pos",
+   "Lighting_UpdateLight_RGB",
+   "Lighting_UpdateLight_Radius",
+   "Lighting_UpdateLight_Visible",
+   "PixelRender_Tiles_Ceiling",
+   "PixelRender_Tiles_Simple",
+   "PixelRender_Tiles_Floor_Upper",
+   "PixelRender_Tiles_Floor_Lower",
+   "PixelRender_Tiles_End",
+   "PixelRender_Normal",
+   "Mosaic"
+  ],
+  "__Pots": [
+   "Pot_Create"
+  ],
+  "__Prisoners": [
+   "ResetUnusedPrisonerList",
+   "Prisoner_GetMainStateForIndex"
+  ],
+  "__Rods": [
+   "Rod_Shoot",
+   "Rod_SetLightIndex"
+  ],
+  "__RoomTemplates": [
+   "RoomTemplates_Load",
+   "RoomTemplate_GetNextIndex",
+   "RoomTemplates_Pick",
+   "RoomTemplates_PickSpecial",
+   "TemplateCheck",
+   "RoomTemplate_GetIndex",
+   "RoomTemplates_Parse_GenerateObjGrids",
+   "RoomTemplates_Parse_GenerateDoorCodes",
+   "RoomTemplates_GetDoorLevel",
+   "RoomTemplates_FixObjRotation",
+   "ObstacleRoomCheck",
+   "ObstacleClassCheck",
+   "GetPropertyValue",
+   "SetPropertyValue"
+  ],
+  "__Rupees": [
+   "Rupee_PickAmount",
+   "Rupee_GetIndex",
+   "Rupee_Init",
+   "RupeePatterns_Init"
+  ],
+  "__Shield": [
+   "Shield_InitData",
+   "Shield_Draw",
+   "Shield_Hit"
+  ],
+  "__Shop": [
+   "Shop_CreateItem",
+   "Shop_DestroyItem",
+   "Shop_GetSlotCount",
+   "Shop_SpaceItems",
+   "ResetUnusedShopKeeperList",
+   "GetShopType"
+  ],
+  "__Sign": [
+   "SignCreate"
+  ],
+  "__Star": [
+   "StopStar"
+  ],
+  "__String": [
+   "String_Shuffle",
+   "SplitStrToArray",
+   "CSVToList",
+   "ArrayToCSV",
+   "SplitSentenceToArray"
+  ],
+  "__Struct": [
+   "StructCopy",
+   "__snap_deep_copy"
+  ],
+  "__Switches": [
+   "Switch_Activate"
+  ],
+  "__Sword": [
+   "SwordLevel",
+   "SwordCollision"
+  ],
+  "__Tiles": [
+   "GetTileID",
+   "DrawTileBlock",
+   "DrawTileBlockRotate",
+   "ClearTileBlock",
+   "CollideTileBlock",
+   "OnSpikeTile",
+   "OnWaterTile",
+   "OnSandTile",
+   "GetFloorLevelString",
+   "GetFloorLevelID",
+   "GetFloorLevelTMID"
+  ],
+  "__Time": [
+   "Time_Str",
+   "Time_PlayingStart",
+   "Time_PlayingTotal",
+   "Time_PauseStart",
+   "Time_PauseEnd"
+  ],
+  "__Transformations": [
+   "TransformObjArray",
+   "GetTransformedObjGID",
+   "GetTransformedDungeonGrid",
+   "GetTransformedDoorPosition",
+   "GetTransformedDoorLocation",
+   "GetTransformedSBShiftCode",
+   "GetTransformedSectionID",
+   "GetTransformedSectionIDReversed",
+   "SectionFamilyCheck",
+   "GetTransformedObjRotation",
+   "GetTransformedPotStartingCorner",
+   "TransformationStr"
+  ],
+  "__Treasures": [
+   "Treasure_Create",
+   "Treasure_Open",
+   "TreasureLarge_Open"
+  ],
+  "__Users": [
+   "User_Create",
+   "User_VerifyIntegrity",
+   "User_SaveDataStruct",
+   "User_SaveGame",
+   "User_LoadGame",
+   "User_DelSaveData",
+   "DungeonSeq_Randomize",
+   "DungeonSeq_Init",
+   "User_DefaultPref",
+   "User_Save",
+   "User_UpdateStats",
+   "User_SaveStats",
+   "User_SaveControls",
+   "User_Delete",
+   "User_UpdateMusicSFX"
+  ],
+  "__Various": [
+   "AltTabCheck",
+   "EncodeDataToBuffer",
+   "RealToBool",
+   "AngleCheck",
+   "Array_Create2D",
+   "Array_Create3D",
+   "Surface_Clear",
+   "Surface_ClearToColor",
+   "dec_to_hex",
+   "audio_play_sound_stopall",
+   "InitPreviewCam"
+  ],
+  "__WallObjs": [
+   "WallObj_Create",
+   "WallObj_Cutout_H",
+   "WallObj_Cutout_V"
+  ],
+  "__Warp": [
+   "Warp_Create"
+  ],
+  "__Zerberk": [
+   "Zerberk_Level_Reset",
+   "Zerberk_Level_Create",
+   "Zerberk_Level_PickEndDoor",
+   "Zerberk_Level_SetDoors",
+   "Zerberk_SetHeroStartPos",
+   "Zerberk_Hero_Death",
+   "Zerberk_Level_GetWallIndex",
+   "Zerberk_Level_GetOppositeDoor",
+   "Zerberk_Level_Destroy",
+   "Zerberk_InLevel",
+   "Zerberk_GetSection",
+   "Zerberk_WallCollisionX",
+   "Zerberk_WallCollisionY"
+  ],
+  "__Zora": [
+   "Zora_Splash"
+  ],
+  "filename_is_dir": [
+   "filename_is_dir"
+  ]
+ },
+ "objects": [
+  "oAghanim_End",
+  "oAghanim_EnergyBall",
+  "oAghanim_EnergyBall_Trail",
+  "oAghanim_GravityBall",
+  "oAghanim_MorphBall",
+  "oAghanim_NewBlueBall",
+  "oArcade",
+  "oArcade_Fake",
+  "oArcade_Pitfall",
+  "oArcade_Poker",
+  "oArcade_ShredderTV",
+  "oArcade_Zerberk",
+  "oArcades",
+  "oArrow",
+  "oArrowSwitch",
+  "oBeam",
+  "oBomb",
+  "oBombExplosion",
+  "oBone",
+  "oBook",
+  "oBoomerang",
+  "oBossHeartCrystal",
+  "oBoss_Aghanim",
+  "oBoss_Armos",
+  "oBoss_Armos_C",
+  "oBoss_Armos_Explosion",
+  "oBoss_Lanmola",
+  "oBoss_Lanmola_Body",
+  "oBoss_Lanmola_C",
+  "oBoss_Lanmola_Dirt1",
+  "oBoss_Lanmola_Dirt2",
+  "oBoss_Lanmola_DirtSplash",
+  "oBoss_Lanmola_Rock",
+  "oBoss_Lanmola_Tail",
+  "oBoss_Moldorm",
+  "oBoss_Moldorm_BodyL",
+  "oBoss_Moldorm_BodyS",
+  "oBoss_Moldorm_Tail",
+  "oBush",
+  "oCamera",
+  "oCaneBeam",
+  "oCaneBeamHit",
+  "oCaneBeamTail",
+  "oCape",
+  "oCastleWallDoor",
+  "oChessBoard",
+  "oCoal",
+  "oCoalLight",
+  "oCredits",
+  "oCrystalEnd",
+  "oCrystalSwitch",
+  "oCursed",
+  "oCurtain",
+  "oDeadGuy",
+  "oDelavantDirt",
+  "oDepthDrawObjs",
+  "oDialogueBox",
+  "oDialogueBox_Chess",
+  "oDialogueBox_Msg",
+  "oDoor",
+  "oDwarfWorker",
+  "oEffects",
+  "oEnemy",
+  "oEnemyTrap",
+  "oEnemy_Armos",
+  "oEnemy_Bari",
+  "oEnemy_Beamos",
+  "oEnemy_Bubble",
+  "oEnemy_Buzz",
+  "oEnemy_BuzzBlob",
+  "oEnemy_Cannon",
+  "oEnemy_Chicken",
+  "oEnemy_Crab",
+  "oEnemy_Delavant",
+  "oEnemy_Eyegore",
+  "oEnemy_Fireball",
+  "oEnemy_Fireball2",
+  "oEnemy_FootSoldier",
+  "oEnemy_Geldman",
+  "oEnemy_Gibdo",
+  "oEnemy_Goriya",
+  "oEnemy_Guru",
+  "oEnemy_Guru_Bar",
+  "oEnemy_HardhatBeetle",
+  "oEnemy_Helmasaur",
+  "oEnemy_Hinox",
+  "oEnemy_Hoarder",
+  "oEnemy_Hover",
+  "oEnemy_Keese",
+  "oEnemy_Kodongo",
+  "oEnemy_Kyameron_Emitter",
+  "oEnemy_Kyameron_Moving",
+  "oEnemy_Leever",
+  "oEnemy_Medusa",
+  "oEnemy_Moldorm",
+  "oEnemy_MovingSpikeBlock",
+  "oEnemy_Octorok",
+  "oEnemy_Pikit",
+  "oEnemy_Pikit_Tongue",
+  "oEnemy_Poe",
+  "oEnemy_Popo",
+  "oEnemy_Rat",
+  "oEnemy_RollingSpike",
+  "oEnemy_Ropa",
+  "oEnemy_Rope",
+  "oEnemy_Skeleton",
+  "oEnemy_SnapDragon",
+  "oEnemy_Soldier_Advanced",
+  "oEnemy_Soldier_Mace",
+  "oEnemy_Soldier_Simple",
+  "oEnemy_Soldier_Slasher",
+  "oEnemy_Tektite",
+  "oEnemy_Wizzrobe",
+  "oEnemy_Zazak",
+  "oEnemy_Zirro",
+  "oEnemy_Zirro_Bomb",
+  "oEnemy_Zirro_BombExplosion",
+  "oEnemy_Zol",
+  "oExplosionLight",
+  "oExplosion_Large",
+  "oFairy_Health",
+  "oFairy_Queen",
+  "oFinalBossGate",
+  "oFireEffect",
+  "oFireIceTower",
+  "oFireTower",
+  "oFireTower_MultiExplosion",
+  "oFloorSwitch",
+  "oFrog",
+  "oGame",
+  "oGem",
+  "oGemPondWater",
+  "oGemRock",
+  "oHUD",
+  "oHeartGuy",
+  "oHookshot",
+  "oHouseDoor",
+  "oHungryGuy",
+  "oIceShard",
+  "oIceTower",
+  "oInit",
+  "oInputRemap",
+  "oIntro",
+  "oInventory",
+  "oInventoryFull",
+  "oItem",
+  "oItem_Arrows",
+  "oItem_Bag",
+  "oItem_BombBag",
+  "oItem_Bombs",
+  "oItem_Book",
+  "oItem_Boomerang",
+  "oItem_Bow",
+  "oItem_Cane",
+  "oItem_Cape",
+  "oItem_Compass",
+  "oItem_ContactLens",
+  "oItem_Coupon",
+  "oItem_Crystal",
+  "oItem_Fairy",
+  "oItem_Food",
+  "oItem_Gem",
+  "oItem_GemBag",
+  "oItem_Gloves",
+  "oItem_Heart",
+  "oItem_HeartPiece",
+  "oItem_Hookshot",
+  "oItem_Key",
+  "oItem_Key_Master",
+  "oItem_Key_Special",
+  "oItem_Kinstone",
+  "oItem_Kinstone_Main",
+  "oItem_Lamp",
+  "oItem_Magic",
+  "oItem_Magic_Large",
+  "oItem_Map",
+  "oItem_Medallion",
+  "oItem_Mirror",
+  "oItem_MoonPearl",
+  "oItem_Orb",
+  "oItem_Pendant",
+  "oItem_Pop",
+  "oItem_Potion",
+  "oItem_Ring",
+  "oItem_Rod",
+  "oItem_Rupee",
+  "oItem_Shield",
+  "oItem_Star",
+  "oItem_Stopwatch",
+  "oItem_Sword",
+  "oItem_Treasure",
+  "oItem_Tunic",
+  "oKeyBlock",
+  "oLampFlame",
+  "oLeaf_Inside",
+  "oLeaf_Outside",
+  "oLink",
+  "oLinkDeath",
+  "oLinkRevive",
+  "oMap",
+  "oMedallion",
+  "oMenu",
+  "oMenuWin",
+  "oMenu_Game",
+  "oMineCart",
+  "oMineCartAction",
+  "oMineCartDirSwitch",
+  "oMineFire",
+  "oMovingFloor",
+  "oMultiExplosion_Large",
+  "oMusic",
+  "oNPC",
+  "oNPC_OldLady",
+  "oNPC_Sitting",
+  "oNPC_Walking",
+  "oNonDuplicatableList",
+  "oOrb",
+  "oPendantAlert",
+  "oPickupObj",
+  "oPitfall_Bat",
+  "oPitfall_Eagle",
+  "oPitfall_Enemy",
+  "oPitfall_Frog",
+  "oPitfall_Gold",
+  "oPitfall_Harry",
+  "oPitfall_Ring",
+  "oPitfall_Scorpion",
+  "oPitfall_Treasure",
+  "oPoof",
+  "oPoolTable",
+  "oPopMachine",
+  "oPot",
+  "oPotExplosion",
+  "oPowder",
+  "oPrisoner",
+  "oProbStats",
+  "oProjectile",
+  "oPushBlock",
+  "oQuit",
+  "oRainDrop",
+  "oRainSplash",
+  "oRedBall",
+  "oRedBallTail",
+  "oRender",
+  "oRock",
+  "oRock_Explosion",
+  "oRodBeam",
+  "oRodBeamTail",
+  "oRodCharger",
+  "oRodFireEffect",
+  "oRod_Cane",
+  "oSave",
+  "oSaveTent",
+  "oSaveTentFire",
+  "oShop",
+  "oShopKeeper",
+  "oSign",
+  "oSimonFrogs",
+  "oSoldierWeapon",
+  "oSoldierWeapon_Mace",
+  "oSpikeBlock",
+  "oStarfield",
+  "oStoreSign",
+  "oSwitch",
+  "oSwitchBlock",
+  "oSword",
+  "oSwordBeam",
+  "oSwordBeamHit",
+  "oSwordBeam_Effect",
+  "oTMNT_Don",
+  "oTMNT_Mic",
+  "oTitle",
+  "oTitle_Sparkle",
+  "oTombSkeleton",
+  "oTorch",
+  "oTreasureLarge",
+  "oTreasureLimiter",
+  "oVillager_ArcadeKid1",
+  "oVillager_BarGirl",
+  "oVillager_Brad",
+  "oVillager_ChessPlayer",
+  "oVillager_Cowboy",
+  "oVillager_Creep",
+  "oVillager_DesertMan",
+  "oVillager_Elder",
+  "oVillager_Farmer",
+  "oVillager_Gambler",
+  "oVillager_King",
+  "oVillager_Librarian",
+  "oVillager_MirrorLady",
+  "oVillager_ShopKeeper_Potions",
+  "oVillager_SwordMan",
+  "oVillager_TreasureBoy",
+  "oVillager_Treeman",
+  "oVillager_Walking_0",
+  "oVillager_Woman",
+  "oVillager_Zelda",
+  "oWall",
+  "oWallHit",
+  "oWallLight",
+  "oWarp",
+  "oWaterSplash",
+  "oWaterfall",
+  "oWaterfall_Base",
+  "oWishStone",
+  "oZerberk_Hero",
+  "oZerberk_Laser",
+  "oZerberk_MiniArcade",
+  "oZerberk_MiniArcade_Alien",
+  "oZerberk_MiniArcade_Alien1",
+  "oZerberk_MiniArcade_Alien2",
+  "oZerberk_MiniArcade_Alien3",
+  "oZerberk_MiniArcade_Alien4",
+  "oZerberk_MiniArcade_Explosion",
+  "oZerberk_MiniArcade_Game",
+  "oZerberk_MiniArcade_Laser",
+  "oZerberk_MiniArcade_Ship",
+  "oZerberk_Robot",
+  "oZerberk_Robot_Destroyed",
+  "oZora",
+  "oZoraSplash",
+  "oZora_SplashLarge"
+ ]
+}

@@ -4,6 +4,10 @@ These versions identify the patch, independently of the original game's version.
 
 ## Unreleased
 
+- 3DS v48: publish the native source tree and current build; carry forward arrival and staircase fixes from v46–v47.
+- Castle Prison: individual cells, three jail variants, original artwork, movement, animation rates, dialogue state and six-tick key-block unlocking; pause enemies immediately on dialogue opening.
+- Save format 36 intentionally rejects earlier game saves. Validation: 48 tests passed and a 240-seed prison sweep; targeted Azahar visual check. Complete camera and random-sequence fidelity remains outstanding.
+
 - 3DS port: add the swordless route and remove sword rewards while it is active.
 - 3DS port: add all prisoner variants and original dialogue, including Pezo, Justin and the fortune teller's profile-persistent reading cycle.
 - 3DS port: reproduce the Revival Pendant sequence with input lock, pendant consumption, healing and invincibility on return.
