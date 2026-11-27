@@ -220,7 +220,7 @@ class GameLogicTest(unittest.TestCase):
         source = HERE.parent / 'source'
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'game_test'
-            subprocess.run(['cc', '-Wall', '-Werror', '-I', str(source), str(HERE / 'game_test.c')] + game_sources(source) + ['-lm', '-o', str(binary)], check=True)
+            subprocess.run(['cc', '-O2', '-Wall', '-Werror', '-I', str(source), str(HERE / 'game_test.c')] + game_sources(source) + ['-lm', '-o', str(binary)], check=True)
             args = [str(binary)] + ([str(DUNGEONS)] + ([str(TEMPLATES)] + ([str(AUDIO)] if AUDIO.is_file() else []) if TEMPLATES.is_file() else []) if DUNGEONS.is_file() else [])
             result = subprocess.run(args, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)

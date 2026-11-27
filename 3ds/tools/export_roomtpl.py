@@ -140,6 +140,14 @@ def pack(classes):
             if ci != 4:
                 for o in t.get('WallsCommon', []):
                     gid = int(o['gid']) if 'gid' in o else None
+                    explicit = next((p.get('value') for p in o.get('properties', []) if p.get('name') == 'FloorLevel'), None)
+                    # WallsCommon is placed on the original anchor's floor,
+                    # unless its FloorLevel property overrides that choice.
+                    floor = explicit if explicit is not None else (0 if any(
+                        o['x'] >= q['x'] and o['x'] < q['x']+q['width'] and
+                        o['y'] >= q['y'] and o['y'] < q['y']+q['height']
+                        for q in t.get('LowerFloor', [])) else 1)
+                    floor_kind = {1: 0, 0: 1, 2: 2}.get(floor, 2)
                     is_switch = any(p.get('name') == 'Switch' for p in o.get('properties', []))
                     if gid == 43 and is_switch:
                         # The source uses the last block of a marked group for the switch.
@@ -150,7 +158,7 @@ def pack(classes):
                                     kind = 105 if dx + 32 > bw and dy + 32 > bh else 29
                                     blocks.append(struct.pack('<4HBB', x + dx, y + dy, 16, 16, kind, 0))
                     elif gid in (None, 33, 43) and (r := rect(o)):
-                        blocks.append(r + bytes((104 if gid == 33 else 29, 0)))
+                        blocks.append(r + bytes(((167 if gid == 33 else 164) + floor_kind if gid in (None, 33) else 29, 0)))
             if ci == 8:
                 blocks += [r + bytes((131, 0)) for o in t.get('Objs', []) if o.get('gid') == 266 and (r := rect(o))]
                 blocks += [r + bytes((132 + int(o['gid']) - 86, 0)) for o in t.get('Objs', [])

@@ -108,14 +108,14 @@ int main(int argc, char **argv) {
         self.assertEqual((count, data[6]), (1, 10))
         header = 7 + 9 * 2 + 2
         self.assertEqual(struct.unpack_from('<3B3H', data, header)[3], 4)
-        self.assertEqual([data[header + 9 + 32 + i * 10 + 8] for i in range(4)], [29, 104, 29, 105])
+        self.assertEqual([data[header + 9 + 32 + i * 10 + 8] for i in range(4)], [164, 167, 29, 105])
         runner = r'''
 #include "roomtpl.h"
 int main(int argc, char **argv) {
     RoomShapes s;
     return argc != 2 || !roomtpl_load(argv[1]) || roomtpl_count(9) != 1 ||
            !roomtpl_pick_index(9, 0, 1, 1, 0, 0, &s) || s.nblocks != 4 ||
-           s.blocks[0].kind != RT_INNER_WALL || s.blocks[3].kind != RT_PUSH_SWITCH;
+           s.blocks[0].kind != RT_COLLISION_UP || s.blocks[3].kind != RT_PUSH_SWITCH;
 }
 '''
         with tempfile.TemporaryDirectory() as directory:
@@ -157,6 +157,20 @@ int main(int argc, char **argv) {
             subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
                             str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
             subprocess.run([str(tmp / 'test'), str(HERE.parent / 'romfs/roomtpl.bin')], check=True)
+
+    def test_common_walls_keep_source_floor_overrides(self):
+        item = template(256, 256)
+        item['LowerFloor'] = [dict(x=32, y=32, width=96, height=96)]
+        wall = lambda x, **extra: dict(x=x, y=64, width=8, height=8, **extra)
+        prop = lambda value: [dict(name='FloorLevel', value=value)]
+        item['WallsCommon'] = [wall(40), wall(160), wall(48, properties=prop(1)),
+                               wall(168, properties=prop(0)), wall(176, properties=prop(2)),
+                               wall(56, gid=33), wall(184, gid=33, properties=prop(2))]
+        data, _ = export_roomtpl.pack([[[item]]])
+        header = 9
+        count = struct.unpack_from('<3B3H', data, header)[3]
+        kinds = [data[header+9+32+i*10+8] for i in range(count)]
+        self.assertEqual(kinds, [98, 165, 164, 164, 165, 166, 168, 169])
 
     def test_section_models_are_selected_for_original_section_families(self):
         runner = r'''

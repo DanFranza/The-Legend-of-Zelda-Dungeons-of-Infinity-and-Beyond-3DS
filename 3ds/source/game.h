@@ -348,11 +348,13 @@ typedef struct {
 	uint8_t beneath[ROWS][COLS]; /* terrain covered by a bridge, preserved on the lower floor */
 	RtRect bridges[MAX_BRIDGES];
 	int nbridges;
+	uint8_t solid[2][WALL_ROWS][WALL_COLS]; /* precise, floor-specific invisible source walls */
+	uint8_t rail_floor[2][ROWS][COLS]; /* quadrant presence on each floor */
 	uint8_t rails[ROWS][COLS]; /* 2-bit art for each 8-pixel quadrant */
 	uint8_t lower[ROWS][COLS]; /* four 8-pixel quadrants in each 16-pixel cell */
 	RtRect stairs[MAX_INTERIOR_STAIRS];
 	int nstairs;
-	bool has_rails, split_floor;
+	bool has_rails, has_solids, split_floor;
 } RoomRelief;
 
 /* Cam_InitTransitionRoom: the camera scrolls to the next cell while Link walks on by himself. `side` is the edge he left through;
@@ -401,6 +403,7 @@ typedef struct {
 	float stair_start_x, stair_start_y; /* restore the entry if a flight becomes blocked */
 	int stair_arrival; /* fade-in after descending to another level */
 	bool stair_lower; /* destination floor */
+	bool stair_origin; /* restore this floor if the flight becomes blocked */
 	float stair_end;
 	int auto_t; /* ticks Link still walks on by himself after a scroll */
 	Enemy enemies[MAX_ENEMIES];
@@ -643,6 +646,8 @@ void game_shop_answer(Game *g, bool accept);
 /* ROOM_* of the current cell, ROOM_NORMAL outside the dungeon. */
 int game_room_kind(const Game *g);
 void prison_plan(Game *g);
+bool game_routes_valid(Game *g);
+bool game_repair_routes(Game *g);
 bool prison_rect(const Game *g, int index, RtRect *rect);
 bool prison_rect_at(const Game *g, int index, int cx, int cy, RtRect *rect);
 bool prison_can_talk(const Game *g, int index);

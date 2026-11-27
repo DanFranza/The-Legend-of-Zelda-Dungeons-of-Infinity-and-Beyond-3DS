@@ -4,6 +4,8 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v49 — Dungeon traversal.** Fix disconnected pit routes, offset doorway approaches, floor-specific walls and railings, stair travel and progression-object placement. Kinstone sites and their reward chests keep doorways clear and respect their floor. All 50 automated tests passed, including 73,124 dungeon screens, 6,216 stair traversals and 6,145 doorway approaches. Physical-console visual verification remains outstanding. See [the v49 report](docs/FIDELITY-V49.md). The complete build remains [doi3ds.3dsx](doi3ds.3dsx).
+
 **v48 — Castle Prison.** Individual cells now support occupied, open and key-block variants, original bar artwork, prisoner movement and animation, and separate dialogue/save state. Jail selection follows the recovered section, orientation and door-mask rules. The 48 automated tests passed, including a 240-seed prison sweep; Pezo's movement and dialogue were observed in Azahar. Large-room camera behavior, screen seams and exact GameMaker random sequences still differ or remain unverified: this is not complete fidelity. See [the detailed audit](docs/FIDELITY-V48.md).
 
 The current game uses **save format 36** and requires a new game; player profiles are retained. Download [doi3ds.3dsx](doi3ds.3dsx). Rebuildable native sources and assets are now under [3ds/](3ds/README.md); build from that directory with devkitPro. Older build notes below describe previous versions.

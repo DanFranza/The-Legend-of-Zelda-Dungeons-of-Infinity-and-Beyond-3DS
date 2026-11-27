@@ -1,0 +1,8 @@
+/build/
+/build-*/
+/doi3ds.3dsx
+/doi3ds.elf
+/doi3ds.smdh
+/doi-*-probe.3dsx
+/doi-*-probe.elf
+/doi-*-probe.smdh

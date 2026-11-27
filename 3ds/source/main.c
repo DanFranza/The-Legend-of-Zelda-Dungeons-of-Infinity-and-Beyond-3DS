@@ -605,6 +605,27 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
 	}
 }
 
+/* Upper wall faces occlude actors below the platform. They must be drawn
+   again between lower actors and upper actors, just like bridge decks. */
+static void draw_upper_cover(int level,const RoomRelief *r,const DunSide edges[4])
+{
+	if(!r->split_floor || !g_dungeon_art)return;
+	const int atlas=ART_OUTLINE_START+(level-1)*2;
+	for(int y=0;y<WALL_ROWS;y++)for(int x=0;x<WALL_COLS;x++){
+		const int tile=r->outline[0][y][x];
+		if(r->exact_outline && tile && !game_outline_gap(r,edges,x*8+4,y*8+4,false))
+			sheet_part(g_dungeon_art,atlas,(tile-1)%12*8,(tile-1)/12*8,8,8,OX+x*8,OY+y*8,8,8);
+	}
+	for(int y=0;y<ROWS;y++)for(int x=0;x<COLS;x++)for(int q=0;q<4;q++){
+		/* FloorLevel 2 collides on both planes but its source art is on Lower. */
+		if(!(r->rail_floor[0][y][x]&(1u<<q)) || (r->rail_floor[1][y][x]&(1u<<q)))continue;
+		if(game_outline_gap(r,edges,x*TILE+(q&1)*8+4,y*TILE+(q>>1)*8+4,false))continue;
+		const int art=(r->rails[y][x]>>(q*2))&3;
+		if(art)sheet_xf(g_dungeon_art,ART_RAIL_START+(level-1)*3+art-1,0,0,
+		    x*TILE+(q&1)*8,y*TILE+(q>>1)*8,1,1,0);
+	}
+}
+
 static void draw_door_art(int level, int side, int along, int state, int inset)
 {
 	const bool horiz = side == SIDE_TOP || side == SIDE_BOTTOM;
@@ -2005,10 +2026,14 @@ static void draw_world(const Game *g)
 			const float x = g_shx, y = g_shy;
 			g_shx -= DSX[tr->side] * tr->dist; g_shy -= DSY[tr->side] * tr->dist;
 			draw_tile_chests(g, true, true);
+			draw_upper_cover(g->level,&tr->old_relief,tr->old_edges);
+			if(tr->old_relief.split_floor)draw_interior_stairs(&tr->old_relief,g->level);
 			draw_bridges(&tr->old_relief);
 			draw_tile_chests(g, false, true);
 			g_shx = x; g_shy = y;
 		}
+		draw_upper_cover(g->level,&g->relief,g->edges);
+		if(g->relief.split_floor)draw_interior_stairs(&g->relief,g->level);
 		draw_bridges(&g->relief);
 	}
 	if (!g->outside) draw_tile_chests(g, false, false);
@@ -3443,6 +3468,13 @@ int main(void)
 	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
 	ui.screen=SCR_PLAY;last=ui.screen;
 #endif
+#ifdef DOI_NAV_PROBE
+	start_new(&game,&ui.users,0);
+	game_start_level(&game,5,96);game.cx=5;game.cy=5;game_rebuild(&game);
+	game.p.x=144;game.p.y=130;game.p.lower_floor=true;
+	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
+	ui.screen=SCR_PLAY;last=ui.screen;
+#endif
 #ifdef DOI_ARCADE
 	start_new(&game, &ui.users, 0);
 	game.p.rupees = 500; ui.screen = DOI_ARCADE; last = ui.screen;
@@ -3537,6 +3569,16 @@ int main(void)
 		/* The frame a menu closes, its button press must not reach the game (B would swing the sword). */
 		if (ui.screen == SCR_PLAY && last == SCR_PLAY) {
 			Input in = read_input(&ui.keys);
+#ifdef DOI_NAV_PROBE
+			static int nav_phase=-1;static bool nav_done,nav_walking;
+			const int phase=game.play_ticks/180;
+			if(phase!=nav_phase){nav_phase=phase;nav_done=false;nav_walking=false;}
+			if(game.stair_dir)nav_walking=true;
+			else if(nav_walking)nav_done=true;
+			in=(Input){nav_done?0:phase%2?IN_UP:IN_DOWN,0};
+			for(int n=0;n<MAX_ENEMIES;n++)game.enemies[n].alive=false;
+			game.p.hurt=999;game.p.hp=game.p.maxhp;
+#endif
 #ifdef DOI_PRISON_PROBE
 			static bool prison_probe_talk;
 			if(!prison_probe_talk && game.play_ticks>=120)for(int i=0;i<game.njails;i++)if(prison_can_talk(&game,i)){
@@ -3648,6 +3690,9 @@ int main(void)
 			else if (ui.cursor > ENDING_HOLD_TICKS) dim_top((ui.cursor - ENDING_HOLD_TICKS) * 255 / ENDING_FADE_TICKS);
 		} else {
 			draw_world(&game);
+#ifdef DOI_NAV_PROBE
+			text(2,2,.35f,WHITE,"Stairs %.1f %.1f floor%d flight%d",game.p.x,game.p.y+LINK_ORIGIN_Y,game.p.lower_floor,game.stair_dir);
+#endif
 #ifdef DOI_PRISON_PROBE
 			text(2,2,.35f,WHITE,"Link %.1f %.1f dir%d lower%d",game.p.x,game.p.y,game.p.dir,game.p.lower_floor);
 			for(int i=0;i<game.njails;i++)if(!game.jails[i].type && !game.jails[i].id){

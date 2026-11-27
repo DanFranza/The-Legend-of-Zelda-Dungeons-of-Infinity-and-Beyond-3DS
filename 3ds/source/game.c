@@ -12,6 +12,7 @@
 #include "food_data.h"
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 const int DIR_DX[4] = { 0, 0, -1, 1 }, DIR_DY[4] = { -1, 1, 0, 0 };
 #define DX DIR_DX
@@ -21,6 +22,8 @@ static const int SDX[4] = { 0, 1, 0, -1 }, SDY[4] = { -1, 0, 1, 0 };
 static const int DIR_SIDE[4] = { SIDE_TOP, SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT };
 static const uint32_t DIR_BIT[4] = { IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT };
 static int magic_cost(const Game *g, int amount);
+static bool cell_routes(Game *g, bool repair);
+static bool door_pot_lane(const Game *g, int x, int y, bool lower);
 
 const char *game_food_name(int v) { return v >= 0 && v < FOOD_COUNT ? FOOD_NAMES[v] : "Meal"; }
 int game_food_hearts(int v) { return v >= 0 && v < FOOD_COUNT ? FOOD_HEARTS[v] : 0; }
@@ -107,6 +110,15 @@ static bool push_block_at(const Game *g, float x, float y)
 {
 	const PushSwitch *b = &g->relief.push;
 	return !g->outside && b->present && x >= b->x && y >= b->y && x < b->x + 16 && y < b->y + 16;
+}
+
+static bool rail_blocks(const RoomRelief *r,float x,float y,bool lower)
+{
+	const int cx=(int)x/TILE,cy=(int)y/TILE;
+	if(cx<0 || cy<0 || cx>=COLS || cy>=ROWS)return false;
+	const int q=(x-cx*TILE>=8)+2*(y-cy*TILE>=8);
+	const unsigned present=r->rail_floor[0][cy][cx]|r->rail_floor[1][cy][cx];
+	return (!present || (r->rail_floor[lower][cy][cx]&(1u<<q))) && ((r->rails[cy][cx]>>(q*2))&3);
 }
 
 static bool bridge_tile(int t) { return t >= TILE_BRIDGE_H_TOP && t <= TILE_BRIDGE_H_SEAM; }
@@ -222,12 +234,25 @@ bool game_outline_gap(const RoomRelief *r, const DunSide edges[4], float x, floa
 		const bool horizontal = side % 2 == 0;
 		const float depth = side == SIDE_TOP ? y : side == SIDE_BOTTOM ? ROOM_H - y :
 		    side == SIDE_LEFT ? x : ROOM_W - x;
-		if (depth > 88 || edges[side].kind != DUN_DOORS) continue;
+		if (depth > 96 || edges[side].kind != DUN_DOORS) continue;
 		const float along = horizontal ? x : y;
 		for (int k = 0; k < edges[side].n; k++) {
 			const int pos = edges[side].pos[k];
 			if ((edges[side].lower[k] != 0) != lower || along < pos - DUN_DOOR_HALF || along >= pos + DUN_DOOR_HALF) continue;
-			if (depth <= game_outline_inset(r, side, pos, lower) + 32) return true;
+			int inner=game_outline_inset(r, side, pos, lower)+32;
+			bool wall=false;
+			/* A stepped contour can have a deeper jamb than its first tile.
+			   Cut the entire continuous face crossed by this doorway, like
+			   WallObj_Cutout, instead of leaving an 8px invisible inner lip. */
+			for(int a=0;a<=96;a+=WALL_STEP){
+				const int px=side==SIDE_LEFT?a:side==SIDE_RIGHT?ROOM_W-1-a:pos;
+				const int py=side==SIDE_TOP?a:side==SIDE_BOTTOM?ROOM_H-1-a:pos;
+				const bool face=outline_tile(r,px/WALL_STEP,py/WALL_STEP,lower) ||
+				    outline_tile(r,(px-(horizontal?1:0))/WALL_STEP,(py-(horizontal?0:1))/WALL_STEP,lower);
+				if(face){wall=true;if(a+WALL_STEP>inner)inner=a+WALL_STEP;}
+				else if(wall)break;
+			}
+			if(depth<=inner)return true;
 		}
 	}
 	return false;
@@ -241,6 +266,20 @@ static bool stair_gap(const RoomRelief *r, float x, float y)
 		const bool vertical = (q->kind - RT_STAIR_LOW_TOP) % 2 == 0;
 		if (vertical ? x >= q->x + 8 && x < q->x + 24 && y >= q->y - 16 && y < q->y + q->h + 8 :
 		    y >= q->y + 2 && y < q->y + 24 && x >= q->x - 8 && x < q->x + q->w + 8) return true;
+	}
+	return false;
+}
+
+/* Snapping a source prop to 16px tiles must not occupy the stair flight or
+   either landing. Include Link's wall mask, rather than only its centre. */
+static bool stair_prop_lane(const RoomRelief *r, int tx, int ty)
+{
+	for (int i=0;i<r->nstairs;i++) {
+		const RtRect *q=&r->stairs[i];
+		const bool vertical=(q->kind-RT_STAIR_LOW_TOP)%2==0;
+		const int l=vertical?q->x+8:q->x-32, right=vertical?q->x+24:q->x+q->w+32;
+		const int top=vertical?q->y-32:q->y+2, bottom=vertical?q->y+q->h+32:q->y+24;
+		if(tx*TILE<right && (tx+1)*TILE>l && ty*TILE<bottom && (ty+1)*TILE>top)return true;
 	}
 	return false;
 }
@@ -332,12 +371,11 @@ static bool wall_without_push_floor(const Game *g, float x, float y, bool lower)
 	if (outline_blocked(g, x, y, lower) || altar_rail_at(&g->relief, x, y, lower)) return true;
 	if (bridge_tile(t) && (lower || !on_bridge(&g->relief, x, y))) t = g->relief.beneath[cy][cx];
 	if (!lower && bridge_rail_at(&g->relief, x, y)) return true;
-	if (t == TILE_RAIL) {
-		const int q = (x - cx * TILE >= 8) + (y - cy * TILE >= 8) * 2;
-		return ((g->relief.rails[cy][cx] >> (q * 2)) & 3) != 0;
-	}
+	const int ux=(int)x/WALL_STEP,uy=(int)y/WALL_STEP;
+	if(g->relief.solid[lower][uy][ux] && !game_outline_gap(&g->relief,g->edges,x,y,lower))return true;
+	if(t==TILE_RAIL)return rail_blocks(&g->relief,x,y,lower) && !game_outline_gap(&g->relief,g->edges,x,y,lower);
 	if (g->relief.split_floor && (t == 5 || t == 6 || t == 10 || t == TILE_CRYSTAL ||
-	    t == TILE_ROD_CHARGER || game_chest_tile(t)) &&
+	    t == TILE_ROD_CHARGER || (t >= TILE_KINSTONE && t < TILE_KINSTONE + KINSTONE_TYPES) || game_chest_tile(t)) &&
 	    prop_floor(g, cx, cy) != lower) return false;
 	if (g->level > 0) {
 		const int sides[2] = { cy == 0 ? SIDE_TOP : cy == ROWS - 1 ? SIDE_BOTTOM : -1,
@@ -932,7 +970,7 @@ bool box_clear_floor(const Game *g, float x, float y, const Mask *m, int margin,
 	}
 	const float l = x + (float)m->l - margin, t = y + (float)m->t - margin;
 	const float r = x + (float)m->r + 1 + margin - 0.01f, b = y + (float)m->b + 1 + margin - 0.01f;
-	const int stride = g->relief.nbridges ? 4 : g->relief.has_rails || g->relief.push.present || g->relief.altar.w || pezo_here(g) || (g->relief.exact_outline || g->relief.exact_lower) ? WALL_STEP : TILE;
+	const int stride = g->relief.nbridges ? 4 : g->relief.has_rails || g->relief.has_solids || g->relief.push.present || g->relief.altar.w || pezo_here(g) || (g->relief.exact_outline || g->relief.exact_lower) ? WALL_STEP : TILE;
 	for (float py = t; py <= b + stride; py += stride) {
 		float cy = py > b ? b : py;
 		for (float px = l; px <= r + stride; px += stride)
@@ -1247,8 +1285,11 @@ static bool outline_step(const Game *g, int x, int y, bool lower)
 	if (x < 1 || y < 1 || x >= WALL_COLS || y >= WALL_ROWS) return false;
 	for (int dy = -1; dy < 1; dy++) for (int dx = -1; dx < 1; dx++) {
 		const int px = (x + dx) * WALL_STEP + WALL_STEP / 2, py = (y + dy) * WALL_STEP + WALL_STEP / 2;
-		if (outline_blocked(g, px, py, lower) || altar_rail_at(&g->relief, px, py, lower)) return false;
+		if (outline_blocked(g, px, py, lower) ||
+		    (g->relief.solid[lower][py/WALL_STEP][px/WALL_STEP] && !game_outline_gap(&g->relief,g->edges,px,py,lower)) ||
+		    altar_rail_at(&g->relief, px, py, lower)) return false;
 		int t = g->tiles[py / TILE][px / TILE];
+		if(t==TILE_RAIL && !rail_blocks(&g->relief,px,py,lower))t=0;
 		if (bridge_tile(t) && (lower || !on_bridge(&g->relief, px, py))) t = g->relief.beneath[py / TILE][px / TILE];
 		if (t == TILE_HOLE || (!lower && bridge_rail_at(&g->relief, px, py))) return false;
 		if (t != 5 && tile_solid(t) && !game_outline_gap(&g->relief, g->edges, px, py, lower)) return false;
@@ -1356,8 +1397,9 @@ static bool outline_walk(const Game *g, int x, int feet, bool lower)
 		const int px = l + dx > r ? r : l + dx, py = t + dy > b ? b : t + dy;
 		if (px < 0 || py < 0 || px >= ROOM_W || py >= ROOM_H) continue;
 		const bool gap = game_outline_gap(&g->relief, g->edges, px, py, lower);
-		if (outline_blocked(g, px, py, lower)) return false;
+		if (outline_blocked(g, px, py, lower) || (g->relief.solid[lower][py/WALL_STEP][px/WALL_STEP] && !gap)) return false;
 		int tile = g->tiles[py / TILE][px / TILE];
+		if(tile==TILE_RAIL && !rail_blocks(&g->relief,px,py,lower))tile=0;
 		if (bridge_tile(tile) && (lower || !on_bridge(&g->relief, px, py)))
 			tile = g->relief.beneath[py / TILE][px / TILE];
 		if (tile == TILE_HOLE || (!lower && bridge_rail_at(&g->relief, px, py))) return false;
@@ -1518,7 +1560,11 @@ static void read_relief(RoomRelief *out, const RoomShapes *shapes)
 			for (int y = q->y / 8; y < (q->y + q->h) / 8; y++)
 				for (int x = q->x / 8; x < (q->x + q->w) / 8; x++)
 					out->lower[y / 2][x / 2] |= 1u << ((y & 1) * 2 + (x & 1));
-		} else if (q->kind == RT_RAIL) {
+		} else if (q->kind == RT_COLLISION_UP || q->kind == RT_COLLISION_LOW || q->kind == RT_COLLISION_BOTH) {
+			out->has_solids = true;
+			for(int f=0;f<2;f++)if(q->kind==RT_COLLISION_BOTH || f==(q->kind==RT_COLLISION_LOW))
+				for(int y=q->y/8;y<(q->y+q->h)/8;y++)for(int x=q->x/8;x<(q->x+q->w)/8;x++)out->solid[f][y][x]=1;
+		} else if (q->kind == RT_RAIL || (q->kind>=RT_RAIL_UP && q->kind<=RT_RAIL_BOTH)) {
 			out->has_rails = true;
 			for (int y = q->y / 8; y < (q->y + q->h) / 8; y++)
 				for (int x = q->x / 8; x < (q->x + q->w) / 8; x++) {
@@ -1527,6 +1573,8 @@ static void read_relief(RoomRelief *out, const RoomShapes *shapes)
 					const int length = (horizontal ? q->w : q->h) / 8;
 					const int kind = pos == 0 || pos == length - 1 ? 1 : horizontal ? 2 : 3;
 					const int shift = 2 * ((y & 1) * 2 + (x & 1));
+					if(q->kind>=RT_RAIL_UP)for(int f=0;f<2;f++)if(q->kind==RT_RAIL_BOTH || f==(q->kind==RT_RAIL_LOW))
+						out->rail_floor[f][y/2][x/2]|=1u<<((y&1)*2+(x&1));
 					uint8_t *m = &out->rails[y / 2][x / 2];
 					const int existing = (*m >> shift) & 3;
 					*m = (*m & ~(3u << shift)) | ((existing && existing != kind ? 1u : (unsigned)kind) << shift);
@@ -1698,15 +1746,17 @@ static int apply_template(Game *g, const DunSide sides[4], RoomShapes *shapes)
 	/* The village's outdoor templates also mark lower-colored terrain. Its
 	   adapted surface connections are not dungeon elevation changes. */
 	g->relief.split_floor = g->level != 6 &&
-	    (g->relief.nstairs > 0 || g->relief.nbridges > 0 || (upper && lower));
+	    (roomtpl_has_kind(choice, RT_STAIR_LOW_TOP) || roomtpl_has_kind(choice, RT_STAIR_LOW_RIGHT) ||
+	     roomtpl_has_kind(choice, RT_STAIR_LOW_BOTTOM) || roomtpl_has_kind(choice, RT_STAIR_LOW_LEFT) ||
+	     roomtpl_has_kind(choice, RT_BRIDGE_H) || roomtpl_has_kind(choice, RT_BRIDGE_V) || (upper && lower));
 	const unsigned water_chance = g->level == 10 || g->level == 6 ? 100 : g->level == 5 || g->level == 9 ? 75 : g->level == 12 ? 55 : 0;
 	const bool room_carpet = special || ((g->level == 1 || g->level == 9) && s % 100u < 40u);
 	const bool room_water = special || (!room_carpet && s % 100u < water_chance);
 	const bool spikes_allowed = g->level != 1 && g->level != 2 && g->level != 3 && g->level != 5 && g->level != 9 && !room_water;
 	for (int b = 0; b < shapes->nblocks; b++) {
 		const RtRect *q = &shapes->blocks[b];
-		int tile = q->kind == RT_RAIL ? TILE_RAIL : q->kind == RT_INNER_WALL ? 1 : q->kind >= RT_FURNITURE_FIRST && q->kind <= RT_FURNITURE_LAST ? TILE_FURNITURE_FIRST + q->kind - RT_FURNITURE_FIRST : q->kind == RT_VILLAGE_HOUSE ? TILE_VILLAGE_HOUSE : q->kind == RT_WATER ? TILE_WATER : q->kind == RT_SPIKES ? TILE_SPIKES : q->kind == RT_CARPET ? TILE_CARPET : q->kind >= RT_MOVING_LEFT && q->kind <= RT_MOVING_DOWN ? TILE_MOVE_LEFT + q->kind - RT_MOVING_LEFT : q->kind == RT_WATERFALL ? TILE_WATERFALL : q->kind == RT_PIT || q->kind == RT_HOLE ? TILE_HOLE : 4;
-		if ((q->kind >= RT_LOWER_FLOOR && q->kind != RT_RAIL) || q->kind == RT_MONUMENT || q->kind == RT_ROLLING_H || q->kind == RT_ROLLING_V || q->kind == RT_SECTION_WALL || q->kind == RT_SECTION_CRYSTAL || q->kind == RT_BRIDGE_H || q->kind == RT_BRIDGE_V || q->kind == RT_ROD_CHARGER || q->kind == RT_CHARGER_CANDIDATE) continue;
+		int tile = (q->kind == RT_RAIL || (q->kind>=RT_RAIL_UP && q->kind<=RT_RAIL_BOTH)) ? TILE_RAIL : q->kind == RT_INNER_WALL ? 1 : q->kind >= RT_FURNITURE_FIRST && q->kind <= RT_FURNITURE_LAST ? TILE_FURNITURE_FIRST + q->kind - RT_FURNITURE_FIRST : q->kind == RT_VILLAGE_HOUSE ? TILE_VILLAGE_HOUSE : q->kind == RT_WATER ? TILE_WATER : q->kind == RT_SPIKES ? TILE_SPIKES : q->kind == RT_CARPET ? TILE_CARPET : q->kind >= RT_MOVING_LEFT && q->kind <= RT_MOVING_DOWN ? TILE_MOVE_LEFT + q->kind - RT_MOVING_LEFT : q->kind == RT_WATERFALL ? TILE_WATERFALL : q->kind == RT_PIT || q->kind == RT_HOLE ? TILE_HOLE : 4;
+		if ((q->kind >= RT_LOWER_FLOOR && q->kind != RT_RAIL && !(q->kind>=RT_RAIL_UP && q->kind<=RT_RAIL_BOTH)) || q->kind == RT_MONUMENT || q->kind == RT_ROLLING_H || q->kind == RT_ROLLING_V || q->kind == RT_SECTION_WALL || q->kind == RT_SECTION_CRYSTAL || q->kind == RT_BRIDGE_H || q->kind == RT_BRIDGE_V || q->kind == RT_ROD_CHARGER || q->kind == RT_CHARGER_CANDIDATE) continue;
 		if ((q->kind == RT_WATER && !room_water) || (q->kind == RT_SPIKES && !spikes_allowed) || (q->kind == RT_CARPET && !room_carpet) || (q->kind >= RT_MOVING_LEFT && q->kind <= RT_MOVING_DOWN && room_water)) continue;
 		for (int y = q->y / TILE; y < (q->y + q->h + TILE - 1) / TILE && y < ROWS; y++)
 			for (int x = q->x / TILE; x < (q->x + q->w + TILE - 1) / TILE && x < COLS; x++)
@@ -1741,13 +1791,18 @@ static int apply_template(Game *g, const DunSide sides[4], RoomShapes *shapes)
 	}
 	for (int i = 0; i < shapes->nprops; i++) {
 		int x = shapes->props[i].x / TILE, y = shapes->props[i].y / TILE;
+		if(shapes->props[i].kind==RT_TORCH && (stair_prop_lane(&g->relief,x,y) ||
+		    door_pot_lane(g,x,y,game_floor_at(g,x*TILE+8,y*TILE+8))))continue;
 		if (x > 0 && y > 0 && x < COLS - 1 && y < ROWS - 1 && (g->tiles[y][x] == 0 || g->tiles[y][x] == TILE_CARPET)) g->tiles[y][x] = 5 + shapes->props[i].kind;
 	}
 	/* Use one monument rectangle from the source template, avoiding existing objects. */
 	for (int i = 0; i < shapes->nblocks; i++) {
 		const RtRect *q = &shapes->blocks[i]; if (q->kind != RT_MONUMENT) continue;
 		int x = q->x / TILE, y = q->y / TILE; bool free = x > 1 && y > 1 && x + 1 < COLS - 1 && y + 1 < ROWS - 1;
-		for (int dy = 0; dy < 2 && free; dy++) for (int dx = 0; dx < 2; dx++) if (g->tiles[y + dy][x + dx] != 0) free = false;
+		for (int dy = 0; dy < 2 && free; dy++) for (int dx = 0; dx < 2; dx++)
+			if (g->tiles[y + dy][x + dx] != 0 ||
+			    door_pot_lane(g,x+dx,y+dy,game_floor_at(g,(x+dx)*TILE+8,(y+dy)*TILE+8)) ||
+			    stair_prop_lane(&g->relief,x+dx,y+dy)) free = false;
 		if (!free) continue;
 		for (int dy = 0; dy < 2; dy++) for (int dx = 0; dx < 2; dx++) g->tiles[y + dy][x + dx] = TILE_MONUMENT;
 		break;
@@ -1779,7 +1834,7 @@ static int apply_template(Game *g, const DunSide sides[4], RoomShapes *shapes)
 		clear_around(g, tx, ty, 1);
 		pts[np][0] = tx; pts[np++][1] = ty;
 	}
-	if (!openings_connected(g, pts, np)) connect_openings(g, pts, np);
+	if (!g->relief.split_floor && !openings_connected(g, pts, np)) connect_openings(g, pts, np);
 	return shapes->nzones;
 }
 
@@ -1818,7 +1873,9 @@ static bool apply_section_switch(Game *g, const DunSide sides[4], const RoomShap
 	for (int i = 0; i < shapes->nblocks; i++) {
 		const RtRect *q = &shapes->blocks[i]; if (q->kind != RT_SECTION_CRYSTAL) continue;
 		int x = (q->x + q->w / 2) / TILE, y = (q->y + q->h / 2) / TILE;
-		if (x < 1 || x >= COLS - 1 || y < 1 || y >= ROWS - 1 || g->tiles[y][x] != 0) continue;
+		if (x < 1 || x >= COLS - 1 || y < 1 || y >= ROWS - 1 || g->tiles[y][x] != 0 ||
+		    door_pot_lane(g, x, y, game_floor_at(g, x*TILE+8, y*TILE+8)) ||
+		    stair_prop_lane(&g->relief,x,y)) continue;
 		g->tiles[y][x] = TILE_CRYSTAL;
 		bool all = true;
 		for (int a = 0; a < nstarts && all; a++) {
@@ -1941,7 +1998,7 @@ static bool door_pot_lane(const Game *g, int x, int y, bool lower)
 		if (edge->kind != DUN_DOORS) continue;
 		const int depth = s == SIDE_TOP ? py : s == SIDE_BOTTOM ? ROOM_H - py :
 		    s == SIDE_LEFT ? px : ROOM_W - px;
-		if (depth > 64) continue;
+		if (depth > 80) continue;
 		for (int k = 0; k < edge->n; k++)
 			if ((edge->lower[k] != 0) == lower &&
 			    abs((s % 2 ? py : px) - edge->pos[k]) < TILE)
@@ -1955,7 +2012,7 @@ static void clear_door_pots(Game *g)
 	for (int y = 1; y < ROWS - 1; y++) for (int x = 1; x < COLS - 1; x++)
 		if (g->tiles[y][x] == 5 && (x != g->switch_x || y != g->switch_y) &&
 		    (x != g->key_pot_x || y != g->key_pot_y) && altar_slot(g, x, y) < 0 &&
-		    door_pot_lane(g, x, y, prop_floor(g, x, y))) g->tiles[y][x] = 0;
+		    (door_pot_lane(g, x, y, prop_floor(g, x, y)) || stair_prop_lane(&g->relief,x,y))) g->tiles[y][x] = 0;
 }
 
 /* Move a chest as a whole, preserving its identity and reward. The search
@@ -1964,9 +2021,10 @@ static void clear_door_chests(Game *g)
 {
 	for (int y = 1; y < ROWS-1; y++) for (int x = 1; x < COLS-1; x++) {
 		const int t = g->tiles[y][x];
-		if (!game_chest_tile(t) || altar_slot(g,x,y) >= 0 ||
+		if ((!game_chest_tile(t) && t!=TILE_CRYSTAL && t!=TILE_ROD_CHARGER) || altar_slot(g,x,y) >= 0 ||
 		    (t >= TILE_KINSTONE_CHEST_0 && t <= TILE_KINSTONE_CHEST_1) ||
-		    !door_pot_lane(g,x,y,prop_floor(g,x,y))) continue;
+		    !(door_pot_lane(g,x,y,prop_floor(g,x,y)) || stair_prop_lane(&g->relief,x,y) ||
+		      prison_reserved(g,x*TILE+8,y*TILE+8,prop_floor(g,x,y)))) continue;
 		const bool lower = prop_floor(g,x,y);
 		int bx=-1, by=-1, best=99999;
 		for(int yy=2;yy<ROWS-2;yy++) for(int xx=2;xx<COLS-2;xx++) {
@@ -1975,7 +2033,8 @@ static void clear_door_chests(Game *g)
 			if(d>=best || (ground!=0 && ground!=TILE_WATER && ground!=TILE_CARPET) ||
 			    (approach!=0 && approach!=TILE_WATER && approach!=TILE_CARPET) ||
 			    game_floor_at(g,xx*TILE+8,yy*TILE+8)!=lower ||
-			    door_pot_lane(g,xx,yy,lower) ||
+			    door_pot_lane(g,xx,yy,lower) || stair_prop_lane(&g->relief,xx,yy) ||
+			    prison_reserved(g,xx*TILE+8,yy*TILE+8,lower) ||
 			    !box_clear_floor(g,xx*TILE+8,yy*TILE+8,&MASK_LINK_WALL,0,lower) ||
 			    !box_clear_floor(g,xx*TILE+8,(yy+1)*TILE+8,&MASK_LINK_WALL,0,lower)) continue;
 			bx=xx;by=yy;best=d;
@@ -2063,7 +2122,8 @@ static bool switch_torch(const Game *g, int tx, int ty)
    spot for the fallback pot without replacing the existing room objects. */
 static bool door_switch_site(const Game *g, int x, int y)
 {
-	if (door_pot_lane(g, x, y, prop_floor(g, x, y)) || prison_reserved(g,x*TILE+8,y*TILE+8,prop_floor(g,x,y))) return false;
+	if (door_pot_lane(g, x, y, prop_floor(g, x, y)) || stair_prop_lane(&g->relief,x,y) ||
+	    prison_reserved(g,x*TILE+8,y*TILE+8,prop_floor(g,x,y))) return false;
 	int pts[4 * DUN_SIDE_DOORS + 2][2];
 	int count = 0;
 	for (int side = 0; side < 4; side++) {
@@ -2120,7 +2180,9 @@ static bool place_treasure_switch(Game *g, const RoomShapes *shapes, uint32_t cs
 	const int cx = g->switch_chest_x, cy = g->switch_chest_y;
 	if (b->present) {
 		int x = ((int)b->x + 8) / TILE, y = ((int)b->y + 8) / TILE;
-		if (x >= 2 && x < COLS - 2 && y >= 2 && y < ROWS - 2 && (g->tiles[y][x] == 0 || g->tiles[y][x] == TILE_CARPET)) {
+		if (x >= 2 && x < COLS - 2 && y >= 2 && y < ROWS - 2 &&
+		    !door_pot_lane(g,x,y,game_floor_at(g,b->x+8,b->y+8)) && !stair_prop_lane(&g->relief,x,y) &&
+		    (g->tiles[y][x] == 0 || g->tiles[y][x] == TILE_CARPET)) {
 			for (int d = 0; d < 4; d++) {
 				const int ax = x - DX[d], ay = y - DY[d];
 				int pts[2][2] = { { COLS / 2, ROWS / 2 }, { ax, ay } };
@@ -2149,7 +2211,9 @@ static bool place_treasure_switch(Game *g, const RoomShapes *shapes, uint32_t cs
 		bool base = mx >= 1 && my >= 1 && mx + 1 < COLS - 1 && my + 1 < ROWS - 1;
 		for (int j = 0; j < 2 && base; j++) for (int k = 0; k < 2; k++) {
 			int t = g->tiles[my + j][mx + k];
-			if (t != 0 && t != TILE_MONUMENT) base = false;
+			if ((t != 0 && t != TILE_MONUMENT) || door_pot_lane(g,mx+k,my+j,lower) ||
+			    stair_prop_lane(&g->relief,mx+k,my+j) ||
+			    prison_reserved(g,(mx+k)*TILE+8,(my+j)*TILE+8,lower)) base = false;
 		}
 		if (!base) continue;
 		for (int j = 0; j < 2; j++) for (int k = 0; k < 2; k++) g->tiles[my + j][mx + k] = TILE_MONUMENT;
@@ -2483,19 +2547,32 @@ static void kinstone_place(Game *g, const RoomShapes *shapes, uint32_t seed)
 	uint32_t roll = seed ^ 0xd89c51d3u;
 	if (!roll) roll = 1;
 	if (xs(&roll) % 100 >= 11) return;
-	for (int i = 0; i < shapes->nblocks; i++) {
-		const RtRect *q = &shapes->blocks[i];
-		if (q->kind != RT_CHARGER_CANDIDATE) continue;
-		const int x = (q->x + q->w / 2) / TILE, y = (q->y + q->h / 2) / TILE;
-		if (x < 3 || x >= COLS - 2 || y < 2 || y >= ROWS - 3) continue;
-		const bool fused = (g->looted[g->cy * DUN_GRID + g->cx] & LOOTED_KINSTONE_FUSED) != 0;
-		if (!fused && (g->tiles[y][x] || g->tiles[y + 1][x - 1] || g->tiles[y + 1][x] ||
-		    g->tiles[y + 2][x - 1] || g->tiles[y + 2][x])) return;
-		if (fused) {
-			g->kinstone_x = x; g->kinstone_y = y;
-			g->kinstone_color = kinstone_pick_color(xs(&roll));
-			kinstone_chests(g); return;
+	const bool fused = (g->looted[g->cy * DUN_GRID + g->cx] & LOOTED_KINSTONE_FUSED) != 0;
+	bool have_floor=false, source_floor=false;
+	/* Saved, unclaimed rewards need a safe replacement if their old site
+	   occupied a doorway. Keep their room, floor and individual loot flags. */
+	for (int i = 0; i < shapes->nblocks + (fused ? COLS*ROWS : 0); i++) {
+		int x,y;
+		if(i<shapes->nblocks){
+			const RtRect *q=&shapes->blocks[i];
+			if(q->kind!=RT_CHARGER_CANDIDATE)continue;
+			x=(q->x+q->w/2)/TILE;y=(q->y+q->h/2)/TILE;
+		}else{
+			if(!have_floor)break;
+			x=(i-shapes->nblocks)%COLS;y=(i-shapes->nblocks)/COLS;
 		}
+		if (x < 3 || x >= COLS - 2 || y < 2 || y >= ROWS - 3) continue;
+		const bool lower=game_floor_at(g,x*TILE+8,y*TILE+8);
+		if(!have_floor){source_floor=lower;have_floor=true;}
+		if(i>=shapes->nblocks && lower!=source_floor)continue;
+		bool reserved=false;
+		for(int py=y;py<=y+2;py++)for(int px=x-1;px<=x;px++)
+			if(door_pot_lane(g,px,py,lower) || stair_prop_lane(&g->relief,px,py) ||
+			    prison_reserved(g,px*TILE+8,py*TILE+8,lower) ||
+			    game_floor_at(g,px*TILE+8,py*TILE+8)!=lower)reserved=true;
+		if(reserved || g->tiles[y][x] || g->tiles[y+1][x-1] || g->tiles[y+1][x] ||
+		    g->tiles[y+2][x-1] || g->tiles[y+2][x])continue;
+		g->kinstone_lower=lower;
 		/* A site and its two possible chests must not disconnect the room. */
 		int pts[2 * (ROWS + COLS) + 3][2], n = 0;
 		for (int yy = 0; yy < ROWS; yy++) for (int xx = 0; xx < COLS; xx++)
@@ -2505,15 +2582,18 @@ static void kinstone_place(Game *g, const RoomShapes *shapes, uint32_t seed)
 		pts[n][0] = x - 1; pts[n++][1] = y + 2;
 		pts[n][0] = x; pts[n++][1] = y + 2;
 		g->tiles[y][x] = TILE_KINSTONE;
-		bool reachable = openings_connected(g, (const int (*)[2])pts, n);
+		bool reachable = openings_connected(g, (const int (*)[2])pts, n) && cell_routes(g,false);
 		g->tiles[y][x] = 0;
-		g->tiles[y + 1][x - 1] = TILE_KINSTONE_CHEST_0; g->tiles[y + 1][x] = TILE_KINSTONE_CHEST_1;
-		reachable = reachable && openings_connected(g, (const int (*)[2])pts, n);
+		/* Ordinary chest stand-ins make the precise validator check both
+		   southern interaction points, as well as the room's through-route. */
+		g->tiles[y + 1][x - 1] = 7; g->tiles[y + 1][x] = 7;
+		reachable = reachable && openings_connected(g, (const int (*)[2])pts, n) && cell_routes(g,false);
 		g->tiles[y + 1][x - 1] = g->tiles[y + 1][x] = 0;
-		if (!reachable) return;
+		if (!reachable) continue;
 		g->kinstone_x = x; g->kinstone_y = y;
 		g->kinstone_color = kinstone_pick_color(xs(&roll));
-		g->tiles[y][x] = TILE_KINSTONE + g->kinstone_color;
+		if(fused)kinstone_chests(g);
+		else g->tiles[y][x] = TILE_KINSTONE + g->kinstone_color;
 		return;
 	}
 }
@@ -2598,7 +2678,10 @@ static void place_room_objective(Game *g, const RoomShapes *shapes, int kind)
 		}
 		if (x < 3 || x >= COLS - 3 || y < 3 || y >= ROWS - 3 ||
 		    (x == COLS / 2 && y == ROWS / 2)) continue;
-		if(prison_reserved(g,x*TILE+8,y*TILE+8,is_key?g->key_lower:game_floor_at(g,x*TILE+8,y*TILE+8)))continue;
+		if(is_key)g->key_lower=game_floor_at(g,x*TILE+8,y*TILE+8);
+		if(prison_reserved(g,x*TILE+8,y*TILE+8,is_key?g->key_lower:game_floor_at(g,x*TILE+8,y*TILE+8)) ||
+		    door_pot_lane(g,x,y,is_key?g->key_lower:game_floor_at(g,x*TILE+8,y*TILE+8)) ||
+		    stair_prop_lane(&g->relief,x,y))continue;
 		const int old = g->tiles[y][x];
 		if (old != 0 && old != TILE_CARPET && !(model && is_key && old == 7)) continue;
 		g->tiles[y][x] = kind;
@@ -3625,12 +3708,16 @@ static void build_cell(Game *g)
 				const int px = x * TILE + 8, py = y * TILE + 8;
 				const int depth = side == SIDE_TOP ? py : side == SIDE_BOTTOM ? ROOM_H - py :
 				    side == SIDE_LEFT ? px : ROOM_W - px;
-				if (depth <= 48 && abs((side % 2 ? py : px) - edge->pos[k]) <= 20 &&
+				if (depth <= 80 && abs((side % 2 ? py : px) - edge->pos[k]) <= 20 &&
 				    game_floor_at(g, px, py) == (edge->lower[k] != 0)) g->tiles[y][x] = 0;
 			}
 	}
+	for(int attempt=0;attempt<3 && !cell_routes(g,false);attempt++)
+		if(cell_routes(g,true))break;
 	mark_seen(g);
 }
+
+#include "routes.inc"
 
 void game_rebuild(Game *g) { build_cell(g); }
 
@@ -4799,7 +4886,9 @@ static bool start_scroll(Game *g, float vx, float vy)
 			const DunSide *edge = &g->edges[side];
 			/* Link's box is as wide as the opening. Aim assistance needs
 			   to start while the box still overlaps the visible jamb. */
-			float nearest = (p->lower_floor ? g->relief.exact_lower : g->relief.exact_outline) ? 16.0f : 12.0f;
+			/* The visible frame is 32px wide. Include Link's half-width,
+			   including drift on a moving floor before reaching the jamb. */
+			float nearest = DUN_DOOR_HALF + 16.0f;
 			for (int k = 0; k < edge->n; k++) {
 				if ((edge->lower[k] != 0) != p->lower_floor || tile_solid(edge->tile[k])) continue;
 				const float target = edge->pos[k] + (horizontal(side) ? -(WT + WB) / 2 : 0);
@@ -4939,21 +5028,25 @@ static bool interior_stair_step(Game *g, const Input *in)
 			for (float a = lateral; fabsf(a - centre) >= 0.5f && clear; a += a < centre ? 0.5f : -0.5f)
 				clear = player_free(g, vertical ? a : along, (vertical ? along : a) - LINK_ORIGIN_Y);
 			const int sign = forward ? 1 : -1;
+			const bool origin_floor = p->lower_floor;
+			p->lower_floor = false; /* GameMaker draws and moves Link on Upper during the flight. */
 			for (float a = along; clear && (a - goal) * sign < 0; a += sign * 0.5f)
 				clear = player_free(g, vertical ? centre : a, (vertical ? a : centre) - LINK_ORIGIN_Y) &&
 				    terrain_at_floor(g, vertical ? centre : a, vertical ? a : centre, p->lower_floor) != TILE_HOLE;
 			const bool low_at_start = q->kind == RT_STAIR_LOW_TOP || q->kind == RT_STAIR_LOW_LEFT;
 			const bool destination_lower = forward != low_at_start;
-			if (p->lower_floor == destination_lower) continue;
-			const bool origin = p->lower_floor;
+			if (origin_floor == destination_lower) { p->lower_floor = origin_floor; continue; }
+			const bool origin = origin_floor;
 			p->lower_floor = destination_lower;
 			clear = clear && player_free(g, vertical ? centre : goal, (vertical ? goal : centre) - LINK_ORIGIN_Y) &&
 			    terrain_at_floor(g, vertical ? centre : goal, vertical ? goal : centre, destination_lower) != TILE_HOLE;
 			p->lower_floor = origin;
 			if (!clear) continue;
 			g->stair_start_x = p->x; g->stair_start_y = p->y;
+			g->stair_origin = origin;
 			if (vertical) p->x = centre; else p->y = centre - LINK_ORIGIN_Y;
 			g->stair_lower = destination_lower;
+			p->lower_floor = false;
 			g->stair_end = goal;
 			g->stair_dir = 1 + (vertical ? (forward ? DIR_DOWN : DIR_UP) : (forward ? DIR_RIGHT : DIR_LEFT));
 			g->events |= EV_STAIRS;
@@ -4966,11 +5059,10 @@ static bool interior_stair_step(Game *g, const Input *in)
 	const float along = DY[dir] ? p->y + LINK_ORIGIN_Y : p->x;
 	const float step = fminf(0.5f, fabsf(g->stair_end - along));
 	const bool landing = fabsf(g->stair_end - along) <= 0.5f;
-	const bool origin = p->lower_floor;
 	if (landing) p->lower_floor = g->stair_lower;
 	const float x = p->x + step * DX[dir], y = p->y + step * DY[dir];
 	if (!player_free(g, x, y) || terrain_at_floor(g, x, y + LINK_ORIGIN_Y, p->lower_floor) == TILE_HOLE) {
-		p->lower_floor = origin;
+		p->lower_floor = g->stair_origin;
 		p->x = g->stair_start_x; p->y = g->stair_start_y;
 		g->stair_dir = 0;
 		return true;
@@ -6212,7 +6304,7 @@ static bool prop_floor(const Game *g, int tx, int ty)
 	if (altar_slot(g, tx, ty) >= 0) return g->relief.altar_lower;
 	if (tx == g->key_x && ty == g->key_y) return g->key_lower;
 	const int tile = g->tiles[ty][tx];
-	if (tile == TILE_KINSTONE_CHEST_0 || tile == TILE_KINSTONE_CHEST_1) return g->kinstone_lower;
+	if (tile >= TILE_KINSTONE && tile <= TILE_KINSTONE_CHEST_1) return g->kinstone_lower;
 	if (tile == TILE_CHEST_OPEN) {
 		for (int i = 0; i < g->nkinstone_sites; i++)
 			if (ty == g->kinstone_sites[i].y + 1 && (tx == g->kinstone_sites[i].x || tx == g->kinstone_sites[i].x - 1))
@@ -6348,6 +6440,7 @@ static void use_tile(Game *g, bool sword)
 		select_kinstone_site(g, i);
 	}
 	if (*t >= TILE_KINSTONE && *t < TILE_KINSTONE + KINSTONE_TYPES) {
+		if(g->p.lower_floor!=g->kinstone_lower)return;
 		if (!sword && tx == g->kinstone_x && ty == g->kinstone_y) {
 			if (kinstone_match(g) >= 0) g->kinstone_offer = true;
 			else dialogue_open(&g->dlg, "No matching kinstones found.");
@@ -6424,7 +6517,7 @@ static bool push_door(Game *g)
 	    side == SIDE_LEFT ? p->x + WL : ROOM_W - p->x - WR;
 	if (front > TILE + 10) return false;
 	int slot = -1, tile = 0;
-	float aim = along, nearest = DUN_DOOR_HALF + 4;
+	float aim = along, nearest = DUN_DOOR_HALF + 16;
 	for (int k = 0; k < e->n; k++) {
 		const int t = e->tile[k];
 		if ((e->lower[k] != 0) != p->lower_floor || (t != 8 && t != 9)) continue;

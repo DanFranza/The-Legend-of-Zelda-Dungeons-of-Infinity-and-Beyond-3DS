@@ -45,6 +45,9 @@ static void quiet(Game *g)
 	for (int i = 0; i < MAX_ENEMIES; i++) g->enemies[i].alive = false;
 	for (int y = 1; y < ROWS - 1; y++)
 		for (int x = 1; x < COLS - 1; x++) g->tiles[y][x] = 0;
+	/* Invisible WallsCommon used to be in tiles; clearing the test arena
+	   must also clear their new precise, floor-specific representation. */
+	memset(g->relief.solid,0,sizeof g->relief.solid);g->relief.has_solids=false;
 	g->p.hurt = 0;
 }
 
@@ -3329,6 +3332,12 @@ static void interior_stair_cases(void)
 			g.relief.nstairs = 1;
 			g.relief.stairs[0] = (RtRect){96,80,vertical ? 32 : length,vertical ? length : 32,RT_STAIR_LOW_TOP+side};
 			const bool low_start = side == 0 || side == 3;
+			g.relief.split_floor = true;
+			for(int yy=0;yy<ROWS*2;yy++)for(int xx=0;xx<COLS*2;xx++) {
+				const int a=vertical?yy*8:xx*8, start=vertical?80:96;
+				if(low_start?a<start+length:a>=start)
+					g.relief.lower[yy/2][xx/2]|=1u<<((yy%2)*2+xx%2);
+			}
 			g.p.lower_floor = reverse ? !low_start : low_start;
 			const bool origin = g.p.lower_floor;
 			g.p.x = vertical ? 112 : reverse ? 96+length-1 : 96;
@@ -3336,6 +3345,7 @@ static void interior_stair_cases(void)
 			const unsigned key = vertical ? reverse ? IN_UP : IN_DOWN : reverse ? IN_LEFT : IN_RIGHT;
 			step(&g, key, 0);
 			CHECK(g.stair_dir);
+			CHECK(!g.p.lower_floor); /* Upper collision and draw plane during the flight. */
 			for (int i = 0; i < 80 && g.stair_dir; i++) step(&g, 0, 0);
 			CHECK(!g.stair_dir && g.p.lower_floor != origin);
 		}
@@ -5736,6 +5746,11 @@ static void kinstone_cases(const char *path)
 	g.intro = 0; clear_dialogue(&g);
 	g.p.x = x * TILE + 8; g.p.y = (y + 1) * TILE + 10; g.p.dir = DIR_UP; g.p.state = PS_FREE;
 	CHECK(g.tiles[y][x] == TILE_KINSTONE + color);
+	/* Teleporting the fixture must set its physical floor too. The site
+	   must not offer a fusion to Link standing on the other layer. */
+	g.p.lower_floor=!g.kinstone_lower;
+	step(&g,IN_ACTION,IN_ACTION);CHECK(!g.dlg.active && !g.kinstone_offer);
+	g.p.lower_floor=g.kinstone_lower;
 
 	/* Enemy fragments keep their color when picked up. */
 	game_drop_item(&g, g.p.x, g.p.y, DROP_KINSTONE, 16);
@@ -5771,6 +5786,10 @@ static void kinstone_cases(const char *path)
 	CHECK(g.tiles[y + 1][x - 1] == TILE_KINSTONE_CHEST_0 && g.tiles[y + 1][x] == TILE_KINSTONE_CHEST_1);
 
 	g.p.x = (x - 1) * TILE + 8; g.p.y = (y + 2) * TILE + 10;
+	g.p.lower_floor=!g.kinstone_lower;
+	step(&g,IN_ACTION,IN_ACTION);
+	CHECK(g.tiles[y+1][x-1]==TILE_KINSTONE_CHEST_0 && !g.stats[GS_TREASURES]);
+	g.p.lower_floor=g.kinstone_lower;
 	step(&g, IN_ACTION, IN_ACTION); finish_chest(&g);
 	CHECK(g.tiles[y + 1][x - 1] == TILE_CHEST_OPEN && g.tiles[y + 1][x] == TILE_KINSTONE_CHEST_1 && g.stats[GS_TREASURES] == 1);
 	CHECK(save_write(&g, save)); game_init(&h); CHECK(save_read(&h, save));
@@ -5915,7 +5934,7 @@ static void stacked_door_cases(void)
 	CHECK(g.cy == 1 && !g.trans.active && g.p.lower_floor);
 	/* An open doorway catches a slightly off-centre approach. It must
 	   neither catch a player farther along the wall nor use the other floor. */
-	g.p.lower_floor = false; g.p.x = 145.25f; g.p.y = 38;
+	g.p.lower_floor = false; g.p.x = 154.25f; g.p.y = 38;
 	for (int i = 0; i < 22; i++) step(&g, IN_UP, 0);
 	CHECK(g.cy == 1 && !g.trans.active);
 	g.p.x = 138.25f; g.p.y = 38;

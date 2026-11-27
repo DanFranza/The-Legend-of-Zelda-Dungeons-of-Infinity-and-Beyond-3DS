@@ -53,7 +53,7 @@ bool roomtpl_load_memory(const uint8_t *data, long size)
 			if (g_version >= 4) { t->doors = g_data + pos; pos += 32; }
 			long bytes = (long)t->nblocks * (g_version >= 3 ? 10 : 8) + ((long)t->nzones + t->nprops) * 8;
 			if (t->w < 1 || t->w > 4 || t->h < 1 || t->h > 4 || pos + bytes > size) goto bad;
-			if (g_version >= 3) for (int b = 0; b < t->nblocks; b++) if (g_data[pos + b * 10 + 8] < RT_WATER || g_data[pos + b * 10 + 8] > RT_JAIL_EMPTY_WIDE) goto bad;
+			if (g_version >= 3) for (int b = 0; b < t->nblocks; b++) if (g_data[pos + b * 10 + 8] < RT_WATER || g_data[pos + b * 10 + 8] > RT_RAIL_BOTH) goto bad;
 			t->shapes = g_data + pos;
 			pos += bytes;
 		}

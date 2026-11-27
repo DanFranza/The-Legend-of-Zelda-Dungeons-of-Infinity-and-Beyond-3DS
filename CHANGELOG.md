@@ -4,6 +4,8 @@ These versions identify the patch, independently of the original game's version.
 
 ## Unreleased
 
+- 3DS v49: repair disconnected pit routes, doorway alignment and arrival corridors; preserve wall/railing floors and stair collision layers, and keep progression objects and Kinstone rewards accessible. Validation: 50 tests passed, covering 73,124 screens, 6,216 stair traversals and 6,145 doorway approaches. Update the complete build without changing its filename.
+
 - 3DS v48: publish the native source tree and current build; carry forward arrival and staircase fixes from v46–v47.
 - Castle Prison: individual cells, three jail variants, original artwork, movement, animation rates, dialogue state and six-tick key-block unlocking; pause enemies immediately on dialogue opening.
 - Save format 36 intentionally rejects earlier game saves. Validation: 48 tests passed and a 240-seed prison sweep; targeted Azahar visual check. Complete camera and random-sequence fidelity remains outstanding.
