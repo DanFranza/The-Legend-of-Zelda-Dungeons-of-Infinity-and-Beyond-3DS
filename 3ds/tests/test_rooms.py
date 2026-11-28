@@ -209,7 +209,7 @@ AUDIO = HERE.parent / 'romfs' / 'audio.bin'
 
 def game_sources(source):
     """Every pure-logic source the host tests link; main.c, audio.c and the other libctru files are left out."""
-    names = ['prison', 'gem_rewards', 'game', 'keepers', 'rooms', 'save', 'dungeon', 'roomtpl', 'sfx', 'audiopack', 'ui', 'arcade', 'village_quest', 'masks', 'masks_data', 'combat', 'enemy',
+    names = ['camera', 'prison', 'gem_rewards', 'game', 'keepers', 'rooms', 'save', 'dungeon', 'roomtpl', 'sfx', 'audiopack', 'ui', 'arcade', 'village_quest', 'masks', 'masks_data', 'combat', 'enemy',
              'boss', 'boss_armos', 'boss_lanmola', 'boss_moldorm', 'boss_aghanim', 'outside_data', 'users', 'title', 'front',
              'dialogue', 'credits', 'setup', 'controls', 'wallmaster', 'curse', 'light', 'map']
     return [str(source / (name + '.c')) for name in names]
@@ -279,3 +279,4 @@ class UsersTitleTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

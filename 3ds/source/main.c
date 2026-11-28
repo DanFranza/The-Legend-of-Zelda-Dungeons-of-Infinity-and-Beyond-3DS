@@ -19,6 +19,7 @@
 #include "front.h"
 #include "front_sprites.h"
 #include "game.h"
+#include "camera.h"
 #include "prison_data.h"
 #include "hud_font.h"
 #include "link_frames.h"
@@ -69,7 +70,14 @@ static bool g_carry_bomb; /* what Link holds overhead is one of Aghanim's bombs,
 static bool g_carry_chicken;
 static int g_throw_orb;
 
-static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(OX + x, OY + y, 0, w, h, c); }
+static bool g_world_drawing;
+static bool screen_visible(float x, float y, float w, float h)
+{
+	return !g_world_drawing || (x < BASE_OX + ROOM_W && x + w > BASE_OX &&
+	    y < BASE_OY + ROOM_H && y + h > BASE_OY);
+}
+
+static void rect(float x, float y, float w, float h, u32 c) { if (screen_visible(OX + x, OY + y, w, h)) C2D_DrawRectSolid(OX + x, OY + y, 0, w, h, c); }
 
 /* Draws a sprite centred at (cx, cy) scaled by k; `world` coordinates are room coordinates, otherwise screen ones.
    False when no art is loaded. */
@@ -104,6 +112,7 @@ static bool image(int id, float cx, float cy, float k, bool world)
 	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet)) return false;
 	C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	float x = cx - img.subtex->width * k / 2.0f, y = cy - img.subtex->height * k / 2.0f;
+	if (world && !screen_visible(OX + x, OY + y, img.subtex->width * k, img.subtex->height * k)) return true;
 	C2D_DrawImageAt(img, world ? OX + x : x, world ? OY + y : y, 0, NULL, k, k);
 	return true;
 }
@@ -128,6 +137,8 @@ static bool sheet_xf(C2D_SpriteSheet sheet, int id, float ox, float oy, float wx
 	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet)) return false;
 	C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	float w = img.subtex->width, h = img.subtex->height;
+	const float radius = fabsf(w * xs) + fabsf(h * ys);
+	if (!screen_visible(OX + wx - radius, OY + wy - radius, 2 * radius, 2 * radius)) return true;
 	/* A negative scale flips the texture; citro2d then measures the pivot from the left (top) edge of the drawn quad. */
 	C2D_DrawParams p = { { OX + wx, OY + wy, w * xs, h * ys }, { (xs < 0 ? w - ox : ox) * fabsf(xs), (ys < 0 ? h - oy : oy) * fabsf(ys) }, 0, -deg * 3.14159265f / 180.0f };
 	C2D_DrawImage(img, &p, NULL);
@@ -193,6 +204,7 @@ static float g_part_alpha = 1; /* the opacity sheet_part and nine_slice draw wit
 static void sheet_part(C2D_SpriteSheet sheet, int id, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh)
 {
 	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet) || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+	if (!screen_visible(dx, dy, dw, dh)) return;
 	C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	Tex3DS_SubTexture st = *img.subtex;
 	float w = img.subtex->width, h = img.subtex->height;
@@ -648,6 +660,33 @@ static void draw_room_edges(int level, const DunSide sides[4], const int secrets
 			const bool lower = sides[side].lower[k] != 0;
 			const bool source_wall = lower ? r->exact_lower : r->exact_outline;
 			draw_door_art(level, side, pos, art, source_wall ? game_outline_inset(r, side, pos, lower) : 0);
+		}
+	}
+}
+
+/* The lintel and jambs belong in front of Link, including the door he is
+   leaving during a scroll. The central floor remains in the ground pass. */
+static void draw_door_frames(const Game *g)
+{
+	if (!g_dungeon_art || g->level < 1 || g->level > DUN_LEVELS) return;
+	for (int side = 0; side < 4; side++) for (int k = 0; k < g->edges[side].n; k++) {
+		const DunSide *edge = &g->edges[side];
+		const bool lower = edge->lower[k] != 0;
+		if (lower != g->p.lower_floor) continue;
+		const int pos = edge->pos[k], tile = edge->tile[k], status = edge->status[k];
+		const int art = status == DOOR_ENTRANCE ? ART_ENTRANCE : tile == 2 ? ART_STAIRS :
+		    tile == 8 ? ART_LOCKED : tile == 9 ? ART_SWITCH : status == DOOR_REVEALED ? ART_SECRET : ART_OPEN;
+		const bool exact = lower ? g->relief.exact_lower : g->relief.exact_outline;
+		const int inset = exact ? game_outline_inset(&g->relief, side, pos, lower) : 0;
+		const bool horizontal = side == SIDE_TOP || side == SIDE_BOTTOM;
+		const int x = horizontal ? pos - 16 : side == SIDE_LEFT ? inset : ROOM_W - 24 - inset;
+		const int y = horizontal ? (side == SIDE_TOP ? inset : ROOM_H - 24 - inset) : pos - 16;
+		const int id = (g->level - 1) * ART_PER_LEVEL + ART_WALLS + side * ART_STATES + art;
+		DoorFramePart parts[3];
+		camera_door_frame(side, parts);
+		for (int i = 0; i < 3; i++) {
+			const DoorFramePart *p = &parts[i];
+			sheet_part(g_dungeon_art, id, p->x, p->y, p->w, p->h, OX + x + p->x, OY + y + p->y, p->w, p->h);
 		}
 	}
 }
@@ -1493,7 +1532,7 @@ static void light_quads(const LightSet *set, float x, float y)
 				c[k] = C2D_Color32((u32)(r * 255 + 0.5f), (u32)(gr * 255 + 0.5f), (u32)(b * 255 + 0.5f), 255);
 				lit |= r < 1 || gr < 1 || b < 1;
 			}
-			if (lit) C2D_DrawRectangle(BASE_OX + x + i * LIGHT_STEP, BASE_OY + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
+			if (lit && screen_visible(BASE_OX + x + i * LIGHT_STEP, BASE_OY + y + j * LIGHT_STEP, LIGHT_STEP, LIGHT_STEP)) C2D_DrawRectangle(BASE_OX + x + i * LIGHT_STEP, BASE_OY + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
 		}
 }
 
@@ -1905,42 +1944,9 @@ static void draw_floor_actors(const Game *g, bool lower)
 	}
 }
 
-static void draw_world(const Game *g)
+/* One cell, at the offset supplied by the room camera. */
+static void draw_world_cell(const Game *g, bool player)
 {
-	g_tick++;
-	rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, 255));
-	const Transition *tr = &g->trans;
-	static const int DSX[4] = { 0, 1, 0, -1 }, DSY[4] = { -1, 0, 1, 0 };
-	if (tr->active) {
-		/* The camera travels `shift` towards the side Link left by: the old cell slides away and the new one slides in behind it. */
-		const float shift = tr->dist * (float)tr->t / (float)tr->dur;
-		g_shx = -DSX[tr->side] * shift; g_shy = -DSY[tr->side] * shift;
-		if (g->outside) {
-			outside_ground(g, tr->from);
-			outside_over(tr->from);
-		} else {
-			for (int y = 0; y < ROWS; y++)
-				for (int x = 0; x < COLS; x++) draw_cell(tr->old, tr->old_edges, relief_ground(&tr->old_relief, tr->old[y][x], x, y), x, y, g->level, tr->old[y][x] == 6 ? game_torch_state(g, true, x, y) : 0, false, tr->old_relief.lower[y][x], tr->old_relief.rails[y][x], tr->old_relief.split_floor ? tr->old_relief.exact_outline || tr->old_relief.exact_lower : tr->old_lower ? tr->old_relief.exact_lower : tr->old_relief.exact_outline);
-			draw_source_outline(g->level, &tr->old_relief, tr->old_edges, tr->old_lower);
-			draw_altar(g->level, &tr->old_relief, tr->old, tr->old_lower);
-			draw_interior_stairs(&tr->old_relief, g->level); draw_treasure_switch(&tr->old_relief, g->level);
-			draw_room_edges(g->level, tr->old_edges, tr->old_secret, &tr->old_relief);
-			draw_final_gate(g, true);
-			draw_waterfalls(tr->old, false); draw_waterfalls(tr->old, true);
-			uint8_t wl[4];
-			game_wall_lights(g, true, wl);
-			wall_fixtures(wl);
-			const int cx=g->cx-DSX[tr->side],cy=g->cy-DSY[tr->side];
-			draw_prison_at(g,true,false,cx,cy);draw_prison_at(g,true,true,cx,cy);
-			draw_prison_at(g,false,false,cx,cy);draw_prison_at(g,false,true,cx,cy);
-		}
-		g_shx = DSX[tr->side] * (tr->dist - shift); g_shy = DSY[tr->side] * (tr->dist - shift);
-	}
-	if (!tr->active && g->shake_ticks) {
-		const unsigned jitter = g_tick * 2654435761u;
-		g_shx = g->shake_amount * ((int)((jitter >> 16) & 255) - 127) / 128;
-		g_shy = g->shake_amount * ((int)((jitter >> 24) & 255) - 127) / 128;
-	}
 	if (g->outside) {
 		outside_ground(g, g->room);
 	} else {
@@ -2020,18 +2026,8 @@ static void draw_world(const Game *g)
 		draw_tile_chests(g, true, false);
 		draw_merchants_and_chests(g, true);
 		draw_floor_actors(g, true);
-		if (link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
+		if (player && link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
 		draw_prison(g,true,true);
-		if (tr->active) {
-			const float x = g_shx, y = g_shy;
-			g_shx -= DSX[tr->side] * tr->dist; g_shy -= DSY[tr->side] * tr->dist;
-			draw_tile_chests(g, true, true);
-			draw_upper_cover(g->level,&tr->old_relief,tr->old_edges);
-			if(tr->old_relief.split_floor)draw_interior_stairs(&tr->old_relief,g->level);
-			draw_bridges(&tr->old_relief);
-			draw_tile_chests(g, false, true);
-			g_shx = x; g_shy = y;
-		}
 		draw_upper_cover(g->level,&g->relief,g->edges);
 		if(g->relief.split_floor)draw_interior_stairs(&g->relief,g->level);
 		draw_bridges(&g->relief);
@@ -2041,12 +2037,13 @@ static void draw_world(const Game *g)
 	draw_floor_actors(g, false);
 	const bool frog_first = g->outside && OUTSIDE_FROG.y <= ly;
 	if (frog_first) frog_draw(g);
-	if (!link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
+	if (player && !link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
 	draw_prison(g,false,true);
 	if (!g->outside) draw_waterfalls(g->tiles, true);
 	if (g->outside && !frog_first) frog_draw(g);
 	g_carry_bomb = g_carry_chicken = false; g_throw_orb = 0;
-	if (g->wm.on && g->wm.visible) { /* depth -10000: over everything in the room */
+	if (!g->outside) draw_door_frames(g);
+	if (player && g->wm.on && g->wm.visible) { /* depth -10000: over everything in the room */
 		static const int shadow_w[5] = { 8, 14, 16, 14, 8 };
 		const Wallmaster *w = &g->wm;
 		for (int i = 0; i < 5; i++) rect(w->x - shadow_w[i] / 2.0f, w->y - 3 + i, (float)shadow_w[i], 1, C2D_Color32(0, 0, 0, 89));
@@ -2056,17 +2053,125 @@ static void draw_world(const Game *g)
 		outside_cuts();
 		outside_over(g->room);
 	}
-	if (tr->active || g->shake_ticks) crop_playfield(); /* keep the display fixed while the world moves */
-	if (g->outside) weather_draw(g);
-	else dark_draw(g);
-	draw_chest_reveal(g); /* the revealed object is unlit and drawn above the room */
+}
+
+/* Private views cannot explore or reroll live play. */
+static uint32_t view_stamp(const Game *g)
+{
+	uint32_t h = g->seed ^ (uint32_t)g->level;
+#define VIEW_HASH(field) do { const unsigned char *p = (const unsigned char *)&g->field; \
+	for (size_t i = 0; i < sizeof g->field; i++) h = (h ^ p[i]) * 16777619u; } while (0)
+	VIEW_HASH(room_models); VIEW_HASH(opened); VIEW_HASH(looted); VIEW_HASH(unlocked_doors);
+	VIEW_HASH(dun); VIEW_HASH(ground_rewards); VIEW_HASH(chicken_eggs);
+	VIEW_HASH(sold); VIEW_HASH(fixed_chest_open); VIEW_HASH(key_chest_open);
+	VIEW_HASH(secret_room_taken); VIEW_HASH(altar_looted); VIEW_HASH(kinstone_taken);
+	VIEW_HASH(torch_on); VIEW_HASH(crystal_blue); VIEW_HASH(enemy_roster);
+	VIEW_HASH(jails); VIEW_HASH(prisoner_fortunes);
+	VIEW_HASH(p.quest); VIEW_HASH(opt); VIEW_HASH(challenges); VIEW_HASH(boss_dead);
+#undef VIEW_HASH
+	return h;
+}
+
+static void draw_cell_lighting(const Game *g)
+{
+	static LightSet lights;
+	if (!(game_lights(g, &lights) > 0 || game_room_dark(g))) return;
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
+	light_quads(&lights, g_shx, g_shy);
+	C2D_Flush();
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+static void draw_room_view(const Game *g, RoomCamera camera, bool player, bool lighting)
+{
+	/* Two transitioning rooms can each expose at most four cells. */
+	static Game views[8];
+	static struct { bool valid; uint32_t stamp; int cx, cy; } keys[8];
+	bool used[8] = {0};
+	const uint32_t stamp = view_stamp(g);
+	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+		if ((!dx && !dy) || !camera_cell_visible(camera, dx, dy)) continue;
+		const int cx = g->cx + dx, cy = g->cy + dy;
+		if (cx < 0 || cx >= DUN_GRID || cy < 0 || cy >= DUN_GRID ||
+		    g->dun.map[cy][cx] != g->dun.map[g->cy][g->cx]) continue;
+		int slot = -1;
+		for (int i = 0; i < 8; i++)
+			if (keys[i].valid && keys[i].stamp == stamp && keys[i].cx == cx && keys[i].cy == cy) { slot = i; break; }
+		if (slot < 0) {
+			for (int i = 0; i < 8; i++) if (!used[i] && (!keys[i].valid || keys[i].stamp != stamp)) { slot = i; break; }
+			if (slot < 0) for (int i = 0; i < 8; i++) if (!used[i]) { slot = i; break; }
+			if (slot < 0 || !game_view_cell(g, cx, cy, &views[slot])) continue;
+			keys[slot].valid = true; keys[slot].stamp = stamp; keys[slot].cx = cx; keys[slot].cy = cy;
+		}
+		used[slot] = true;
+		Game *v = &views[slot];
+		v->p = g->p; v->p.x -= dx * ROOM_W; v->p.y -= dy * ROOM_H;
+		v->play_ticks = g->play_ticks;
+		memcpy(v->village_walkers, g->village_walkers, sizeof v->village_walkers);
+		g_shx = dx * ROOM_W - camera.x; g_shy = dy * ROOM_H - camera.y;
+		if (lighting) draw_cell_lighting(v); else draw_world_cell(v, false);
+	}
+	g_shx = -camera.x; g_shy = -camera.y;
+	if (lighting) draw_cell_lighting(g); else draw_world_cell(g, player);
+}
+
+static void draw_world(const Game *g)
+{
+	static Game previous;
+	static bool have_previous;
+	g_tick++;
+	g_world_drawing = true;
+	g_shx = g_shy = 0;
+	rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, 255));
+	RoomCamera camera = camera_room(g);
+	const Transition *t = &g->trans;
+	if (t->active) {
+		static const int dx[4] = {0,1,0,-1}, dy[4] = {-1,0,1,0};
+		const float f = (float)t->t / t->dur;
+		camera.x = t->camera_from_x * (1 - f) + (dx[t->side] * t->dist + t->camera_to_x) * f;
+		camera.y = t->camera_from_y * (1 - f) + (dy[t->side] * t->dist + t->camera_to_y) * f;
+		if (have_previous && previous.level == g->level && previous.seed == g->seed) {
+			previous.p = g->p;
+			previous.p.x += dx[t->side] * t->dist; previous.p.y += dy[t->side] * t->dist;
+			g_shx = -camera.x; g_shy = -camera.y;
+			if (g->outside) { outside_ground(&previous, t->from); outside_over(t->from); }
+			else draw_room_view(&previous, camera, false, false);
+		}
+		camera.x -= dx[t->side] * t->dist; camera.y -= dy[t->side] * t->dist;
+	} else if (g->shake_ticks) {
+		const unsigned jitter = g_tick * 2654435761u;
+		camera.x -= g->shake_amount * ((int)((jitter >> 16) & 255) - 127) / 128;
+		camera.y -= g->shake_amount * ((int)((jitter >> 24) & 255) - 127) / 128;
+	}
+	if (g->outside || g->tent || g->level <= 0) {
+		g_shx = -camera.x; g_shy = -camera.y;
+		draw_world_cell(g, true);
+		if (g->outside) weather_draw(g); else dark_draw(g);
+	} else {
+		draw_room_view(g, camera, true, false);
+		if (t->active && have_previous && previous.level == g->level && previous.seed == g->seed) {
+			static const int dx[4] = {0,1,0,-1}, dy[4] = {-1,0,1,0};
+			const RoomCamera before = {camera.x + dx[t->side] * t->dist, camera.y + dy[t->side] * t->dist};
+			g_shx = -before.x; g_shy = -before.y;
+			draw_door_frames(&previous);
+			draw_room_view(&previous, before, false, true);
+		}
+		draw_room_view(g, camera, true, true);
+	}
+	g_shx = -camera.x; g_shy = -camera.y;
+	draw_chest_reveal(g);
+	g_world_drawing = false;
+	crop_playfield();
+	g_shx = g_shy = 0; /* HUD and fades stay anchored to the screen. */
 	if (g->boss.alive) {
-		float w = 120.0f * game_boss_health(g);
+		const float w = 120.0f * game_boss_health(g);
 		rect(68, 4, 120, 5, C2D_Color32(40, 0, 0, 220));
 		rect(68, 4, w, 5, C2D_Color32(220, 40, 40, 255));
 	}
-	if (g->fade > 0) rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, (u32)(255.0f * (g->fade > 1 ? 1 : g->fade))));
+	if (g->fade > 0) rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, (u32)(255.0f * fminf(g->fade, 1))));
 	if (g->stair_arrival) rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, 255 * g->stair_arrival / 24));
+	if (!t->active) { previous = *g; have_previous = true; }
 }
 
 /* sHUD_Font, the font of the original's HUD and message box: one 16 x 16 image per ASCII character from the space on. */
@@ -3351,7 +3456,7 @@ int main(void)
 {
 	gfxInitDefault();
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
-	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+	C2D_Init(C2D_DEFAULT_MAX_OBJECTS * 2);
 	C2D_Prepare();
 	C3D_RenderTarget *top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
 	C3D_RenderTarget *bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
@@ -3783,3 +3888,4 @@ int main(void)
 	gfxExit();
 	return 0;
 }
+

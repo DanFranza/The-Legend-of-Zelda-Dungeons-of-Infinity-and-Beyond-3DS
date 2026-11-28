@@ -365,6 +365,7 @@ typedef struct {
 	int shutter_pos; /* the receiving switch door, temporarily open until Link is inside */
 	float dist, speed; /* the span of a rendered cell and Link's pace in pixels a tick */
 	float sx, sy; /* Link's position in the old cell when the scroll began */
+	float camera_from_x, camera_from_y, camera_to_x, camera_to_y;
 	uint8_t old[ROWS][COLS]; /* the cell being left, which the scroll still shows */
 	DunSide old_edges[4];
 	int old_secret[4];
@@ -546,6 +547,10 @@ typedef struct {
 	uint8_t wlight[4]; /* the wall light on each side: WL_NONE, WL_OFF or WL_LIT */
 	Flicker flick[1 + LIGHT_FLICKERS]; /* 0 is Link's lamp, the others the torches' */
 } Game;
+
+/* Build a neighbouring cell of the same room for display/collision queries.
+   All mutations, including RNG and exploration, stay in the supplied copy. */
+bool game_view_cell(const Game *g, int cx, int cy, Game *view);
 
 enum {
 	EV_SWORD = 1 << 0, EV_HIT = 1 << 1, EV_KILL = 1 << 2, EV_HURT = 1 << 3, EV_RUPEE = 1 << 4, EV_BREAK = 1 << 5,
@@ -740,3 +745,4 @@ typedef struct { float x, y; int image; float xscale, yscale, angle; } SwordPose
 SwordPose game_sword_pose(const Player *p, int f);
 
 #endif
+
