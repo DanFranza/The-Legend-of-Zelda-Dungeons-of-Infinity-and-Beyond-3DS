@@ -655,6 +655,33 @@ static void draw_room_edges(int level, const DunSide sides[4], const int secrets
 	}
 }
 
+/* The lintel and jambs belong in front of Link, including the door he is
+   leaving during a scroll. The central floor remains in the ground pass. */
+static void draw_door_frames(const Game *g)
+{
+	if (!g_dungeon_art || g->level < 1 || g->level > DUN_LEVELS) return;
+	for (int side = 0; side < 4; side++) for (int k = 0; k < g->edges[side].n; k++) {
+		const DunSide *edge = &g->edges[side];
+		const bool lower = edge->lower[k] != 0;
+		if (lower != g->p.lower_floor) continue;
+		const int pos = edge->pos[k], tile = edge->tile[k], status = edge->status[k];
+		const int art = status == DOOR_ENTRANCE ? ART_ENTRANCE : tile == 2 ? ART_STAIRS :
+		    tile == 8 ? ART_LOCKED : tile == 9 ? ART_SWITCH : status == DOOR_REVEALED ? ART_SECRET : ART_OPEN;
+		const bool exact = lower ? g->relief.exact_lower : g->relief.exact_outline;
+		const int inset = exact ? game_outline_inset(&g->relief, side, pos, lower) : 0;
+		const bool horizontal = side == SIDE_TOP || side == SIDE_BOTTOM;
+		const int x = horizontal ? pos - 16 : side == SIDE_LEFT ? inset : ROOM_W - 24 - inset;
+		const int y = horizontal ? (side == SIDE_TOP ? inset : ROOM_H - 24 - inset) : pos - 16;
+		const int id = (g->level - 1) * ART_PER_LEVEL + ART_WALLS + side * ART_STATES + art;
+		DoorFramePart parts[3];
+		camera_door_frame(side, parts);
+		for (int i = 0; i < 3; i++) {
+			const DoorFramePart *p = &parts[i];
+			sheet_part(g_dungeon_art, id, p->x, p->y, p->w, p->h, OX + x + p->x, OY + y + p->y, p->w, p->h);
+		}
+	}
+}
+
 static void draw_final_gate(const Game *g, bool old)
 {
 	if (g->level != DUN_LEVELS || g->tent || g->dun.entrance < 0) return;
@@ -2049,6 +2076,7 @@ static void draw_world(const Game *g)
 	if (!g->outside) draw_waterfalls(g->tiles, true);
 	if (g->outside && !frog_first) frog_draw(g);
 	g_carry_bomb = g_carry_chicken = false; g_throw_orb = 0;
+	if (!g->outside) draw_door_frames(g);
 	if (g->wm.on && g->wm.visible) { /* depth -10000: over everything in the room */
 		static const int shadow_w[5] = { 8, 14, 16, 14, 8 };
 		const Wallmaster *w = &g->wm;
@@ -2063,7 +2091,7 @@ static void draw_world(const Game *g)
 	if (g->outside) weather_draw(g);
 	else dark_draw(g);
 	draw_chest_reveal(g); /* the revealed object is unlit and drawn above the room */
-	if (g->boss.alive) {
+	if (g->boss.alive && !g_composing) {
 		float w = 120.0f * game_boss_health(g);
 		rect(68, 4, 120, 5, C2D_Color32(40, 0, 0, 220));
 		rect(68, 4, w, 5, C2D_Color32(220, 40, 40, 255));
@@ -3590,6 +3618,7 @@ int main(void)
 			Input in = read_input(&ui.keys);
 #ifdef DOI_CAMERA_PROBE
 			static bool camera_right=true;
+			ui.widescreen=(game.play_ticks/360)%2==0;
 			const float world_x=(game.cx-3)*256+game.p.x;
 			if(world_x>400)camera_right=false;
 			if(world_x<208)camera_right=true;
@@ -3731,7 +3760,7 @@ int main(void)
 			draw_camera_world(&game);
 #ifdef DOI_CAMERA_PROBE
 			C2D_DrawRectSolid(4,4,0,8,8,WHITE);
-			text(2,16,.35f,WHITE,"Camera %.0f %.0f cell%d,%d",scene_camera.view.x,scene_camera.view.y,game.cx,game.cy);
+			text(2,16,.35f,WHITE,"%s %.0f %.0f cell%d,%d",ui.widescreen?"Wide":"Native",scene_camera.view.x,scene_camera.view.y,game.cx,game.cy);
 #endif
 #ifdef DOI_NAV_PROBE
 			text(2,2,.35f,WHITE,"Stairs %.1f %.1f floor%d flight%d",game.p.x,game.p.y+LINK_ORIGIN_Y,game.p.lower_floor,game.stair_dir);

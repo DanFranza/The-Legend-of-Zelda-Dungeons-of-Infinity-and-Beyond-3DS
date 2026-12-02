@@ -16,6 +16,8 @@ static uint32_t camera_revision(const Game *g)
 #define HASH_FIELD(f) do { const unsigned char *p=(const unsigned char*)&g->f;for(size_t i=0;i<sizeof g->f;i++)h=(h^p[i])*16777619u; } while(0)
 	HASH_FIELD(opened);HASH_FIELD(looted);HASH_FIELD(unlocked_doors);HASH_FIELD(secret_room_taken);
 	HASH_FIELD(crystal_blue);HASH_FIELD(fixed_chest_open);HASH_FIELD(sold);HASH_FIELD(torch_on);
+	HASH_FIELD(key_chest_open);HASH_FIELD(altar_looted);HASH_FIELD(kinstone_taken);
+	HASH_FIELD(ground_rewards);HASH_FIELD(chicken_eggs);HASH_FIELD(p.quest);HASH_FIELD(opt);HASH_FIELD(challenges);
 #undef HASH_FIELD
 	return h;
 }
@@ -48,8 +50,7 @@ static void camera_prepare(const Game *g,const Ui *u)
 		Game *s=&scene_camera.cells[slot];
 		if(cx==g->cx && cy==g->cy)*s=*g;
 		else if(fresh || revision!=scene_camera.revision){
-			*s=*g;s->cx=cx;s->cy=cy;
-			s->p.x+=(g->cx-cx)*ROOM_W;s->p.y+=(g->cy-cy)*ROOM_H;game_rebuild(s);
+			if(!game_view_cell(g,cx,cy,s))continue;
 		}
 		s->trans.active=false;s->fade=0;s->stair_arrival=0;s->shake_ticks=0;
 		s->p=g->p;s->p.x+=(g->cx-cx)*ROOM_W;s->p.y+=(g->cy-cy)*ROOM_H;
@@ -61,8 +62,11 @@ static void camera_prepare(const Game *g,const Ui *u)
 	for(int i=0;i<8;i++)if(scene_camera.used[i]){
 		Game *s=&scene_camera.cells[i];
 		s->p=g->p;s->p.x+=(g->cx-s->cx)*ROOM_W;s->p.y+=(g->cy-s->cy)*ROOM_H;
+		s->carry_bomb=g->carry_bomb;s->carry_shot=g->carry_shot;s->carry_chicken=g->carry_chicken;
+		s->hinox_throw_anim=g->hinox_throw_anim;s->chicken_throw_anim=g->chicken_throw_anim;
 	}
 	scene_camera.current=*g;scene_camera.current.trans.active=false;scene_camera.current.shake_ticks=0;
+	scene_camera.current.fade=0;scene_camera.current.stair_arrival=0;
 	scene_camera.level=g->level;scene_camera.seed=g->seed;scene_camera.room=target.room;
 	scene_camera.template_index=g->dun.template_index;scene_camera.transform=g->dun.transform;scene_camera.tent=g->tent;
 	scene_camera.revision=revision;scene_camera.valid=true;scene_camera.was_transition=g->trans.active;
@@ -98,4 +102,14 @@ static void draw_camera_world(const Game *g)
 	}
 	C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
 	g_camx=g_camy=g_shx=g_shy=0;g_preview=g_composing=false;
+	/* Screen overlays belong to the viewport, never to an individual cell. */
+	if(scene_camera.valid){
+		if(g->boss.alive){
+			C2D_DrawRectSolid(BASE_OX+68,BASE_OY+4,0,120,5,C2D_Color32(40,0,0,220));
+			C2D_DrawRectSolid(BASE_OX+68,BASE_OY+4,0,120*game_boss_health(g),5,C2D_Color32(220,40,40,255));
+		}
+		const float x=BASE_OX+(VIEW_W-c.w)*.5f;
+		if(g->fade>0)C2D_DrawRectSolid(x,BASE_OY,0,c.w,VIEW_H,C2D_Color32(0,0,0,255*fminf(1,g->fade)));
+		if(g->stair_arrival)C2D_DrawRectSolid(x,BASE_OY,0,c.w,VIEW_H,C2D_Color32(0,0,0,255*g->stair_arrival/24));
+	}
 }

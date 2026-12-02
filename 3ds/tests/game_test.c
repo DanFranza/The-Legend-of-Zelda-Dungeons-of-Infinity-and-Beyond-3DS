@@ -2,6 +2,7 @@
 #include "arcade.h"
 #include "audiopack.h"
 #include "game.h"
+#include "camera.h"
 #include "boss_int.h"
 #include "combat.h"
 #include "dialogue.h"
@@ -4320,6 +4321,55 @@ static void scroll_case(int side, bool open)
 	CHECK((h ? g.p.y : g.p.x) > lat_after);
 }
 
+static void room_camera_cases(void)
+{
+	static Game g, original, view;
+	game_init(&g);
+	g.level = 1; g.outside = g.tent = false; g.dun.nrooms = 1;
+	memset(g.dun.map, -1, sizeof g.dun.map);
+	g.dun.rooms[0] = (DunRoom){.gx=1,.gy=2,.gw=2,.gh=2};
+	for (int y = 2; y < 4; y++) for (int x = 1; x < 3; x++) g.dun.map[y][x] = 0;
+	g.cx = 1; g.cy = 2; g.p.x = 240; g.p.y = 210;
+	RoomCamera c = camera_room(&g);
+	CHECK(c.x == 112 && c.y == 80);
+	CHECK(camera_cell_visible(c, 0, 0) && camera_cell_visible(c, 1, 0) &&
+	    camera_cell_visible(c, 0, 1) && camera_cell_visible(c, 1, 1));
+	CHECK(!camera_cell_visible(c, -1, 0) && !camera_cell_visible(c, 0, -1));
+	g.cx = 2; g.cy = 3; g.p.x = 240; g.p.y = 210;
+	c = camera_room(&g); CHECK(c.x == 0 && c.y == 16);
+	g.cx = 1; g.cy = 2; g.p.x = 16; g.p.y = 16;
+	c = camera_room(&g); CHECK(c.x == 0 && c.y == 0);
+	g.tent = true; g.p.x = 240; g.p.y = 210;
+	c = camera_room(&g); CHECK(c.x == 0 && c.y == 0);
+	g.tent = false;
+	for (int side = 0; side < 4; side++) {
+		DoorFramePart p[3]; camera_door_frame(side, p);
+		const int w = side % 2 ? 24 : 32, h = side % 2 ? 32 : 24;
+		int area = 0;
+		for (int i = 0; i < 3; i++) {
+			CHECK(p[i].x >= 0 && p[i].y >= 0 && p[i].x + p[i].w <= w && p[i].y + p[i].h <= h);
+			CHECK(!(w/2 >= p[i].x && w/2 < p[i].x+p[i].w && h/2 >= p[i].y && h/2 < p[i].y+p[i].h));
+			area += p[i].w * p[i].h;
+		}
+		CHECK(area == w * h - 16 * 16);
+	}
+	int pos;
+	CHECK(find_crossing(&g, SIDE_RIGHT, true, &pos));
+	original = g;
+	int count = 0;
+	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+		if (!dx && !dy) continue;
+		if (game_view_cell(&g, g.cx+dx, g.cy+dy, &view)) {
+			CHECK(view.cx == g.cx+dx && view.cy == g.cy+dy && !view.trans.active);
+			CHECK(view.p.x + dx * ROOM_W == g.p.x && view.p.y + dy * ROOM_H == g.p.y);
+			count++;
+		}
+		CHECK(!memcmp(&g, &original, sizeof g));
+	}
+	CHECK(!game_view_cell(&g, -1, -1, &view) && !game_view_cell(&g, g.cx, g.cy, &g));
+	CHECK(count > 0);
+}
+
 static void scroll_cases(void)
 {
 	for (int side = 0; side < 4; side++) {
@@ -4977,6 +5027,53 @@ static void door_switch_cases(const char *path)
 }
 
 static bool village_target_reachable(const Game *g, float target_x, float target_y, float rx, float ry);
+
+/* Reach every general-shop offer by walking onto the customer part of
+   the rug, then exercise the same confirmation and payment as the UI. */
+static void merchant_rug_cases(const char *path)
+{
+	static Game g;
+	CHECK(roomtpl_load(path));
+	int rugs = 0, purchases = 0;
+	for (uint32_t seed = 1; seed <= 8; seed++) {
+		game_init(&g); CHECK(game_start_level(&g, 2, seed));
+		for (int cy = 0; cy < DUN_GRID; cy++) for (int cx = 0; cx < DUN_GRID; cx++) {
+			if (dungeon_cell_kind(&g.dun, cx, cy) != ROOM_SHOP) continue;
+			g.cx = cx; g.cy = cy; game_rebuild(&g);
+			memset(g.enemies, 0, sizeof g.enemies);
+			for (int j = 0; j < g.nshops; j++) {
+				const ShopSite *site = &g.shops[j];
+				const RtRect q = site->rect;
+				if (!q.w || q.kind != RT_SHOP_GENERAL) continue;
+				rugs++;
+				g.p.lower_floor = site->lower;
+				CHECK(game_wall_floor(&g, q.x + q.w/2, q.y + 20, site->lower));
+				CHECK(!game_wall_floor(&g, q.x + q.w/2, q.y + q.h - 12, site->lower));
+				for (int k = 0; k < site->count; k++) {
+					const int slot = site->first+k, cell = cy * DUN_GRID + cx;
+					g.stock[cell][slot] = (ShopOffer){{5,0,1},10,10};
+					ShopItem items[SHOP_ITEMS]; CHECK(game_shop(&g, items));
+					g.p.x = items[slot].x; g.p.y = items[slot].y + 24;
+					g.p.dir = DIR_UP; g.p.rupees = 100; g.p.bombs = 0;
+					CHECK(game_player_free(&g, g.p.x, g.p.y));
+					/* Step up from the rug's foot to the buying position. */
+					const float target = g.p.y;
+					g.p.y = q.y + q.h + 14;
+					int ticks = 0;
+					while (g.p.y > target && ticks++ < 120) step(&g, IN_UP, 0);
+					CHECK(g.p.y <= target && !g.trans.active);
+					step(&g, 0, IN_ACTION);
+					CHECK(g.shop_pending == slot+1);
+					game_shop_answer(&g, true);
+					CHECK(!g.shop_pending && (g.sold[cell] & (1u << slot)) && g.p.rupees == 90 && g.p.bombs == 1);
+					purchases++;
+				}
+			}
+		}
+	}
+	CHECK(rugs > 0 && purchases >= 3);
+	roomtpl_unload();
+}
 
 static void source_merchants_and_chests(const char *path)
 {
@@ -6921,6 +7018,7 @@ int main(int argc, char **argv)
 		sequence_cases();
 		tent_cases();
 		scroll_cases();
+		room_camera_cases();
 		item_cases();
 		lock_cases();
 		migration_cases();
@@ -6981,6 +7079,7 @@ int main(int argc, char **argv)
 		rupee_room_cases(argv[2]);
 		dedicated_kinstone_room_cases(argv[2]);
 		warp_landing_cases(argv[2]);
+		merchant_rug_cases(argv[2]);
 		source_merchants_and_chests(argv[2]);
 		torch_shutter_cases(argv[2]);
 		one_way_shutter_cases(argv[2]);

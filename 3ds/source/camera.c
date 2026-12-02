@@ -39,3 +39,29 @@ bool camera_scissor(float x,float y,float w,float h,float scale,int out[4])
 	out[2]=240-(int)floorf(t+.5f);out[3]=400-(int)floorf(l+.5f);
 	return true;
 }
+
+RoomCamera camera_room(const Game *g)
+{
+	if(g->outside || g->tent || g->level<=0)return (RoomCamera){0};
+	const CameraView c=camera_view(g,false);
+	return c.room<0?(RoomCamera){0}:(RoomCamera){c.x-g->cx*ROOM_W,c.y-g->cy*ROOM_H};
+}
+
+bool camera_cell_visible(RoomCamera camera,int dx,int dy)
+{
+	const float x=dx*ROOM_W-camera.x,y=dy*ROOM_H-camera.y;
+	return x<VIEW_W && x+ROOM_W>0 && y<VIEW_H && y+ROOM_H>0;
+}
+
+void camera_door_frame(int side, DoorFramePart p[3])
+{
+	if (side == SIDE_TOP || side == SIDE_BOTTOM) {
+		p[0] = (DoorFramePart){0, side == SIDE_TOP ? 0 : 16, 32, 8};
+		p[1] = (DoorFramePart){0, side == SIDE_TOP ? 8 : 0, 8, 16};
+		p[2] = (DoorFramePart){24, p[1].y, 8, 16};
+	} else {
+		p[0] = (DoorFramePart){side == SIDE_LEFT ? 0 : 16, 0, 8, 32};
+		p[1] = (DoorFramePart){side == SIDE_LEFT ? 8 : 0, 0, 16, 8};
+		p[2] = (DoorFramePart){p[1].x, 24, 16, 8};
+	}
+}

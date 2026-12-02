@@ -60,6 +60,14 @@ utilisent le format **38**. Une nouvelle aventure est nécessaire ; un fichier
 ancien est copié avec le suffixe `pre-v38` avant remplacement. Les profils et
 les réglages restent indépendants.
 
+## Publication et intégration
+
+La branche distante avait reçu un autre ensemble v50 après le point de départ
+local. La fusion conserve ses tapis de marchands praticables, les jambages et
+linteaux dessinés devant Link, leurs tests et la configuration du CIA. Les deux
+formats publiés, `doi3ds.3dsx` et `doi3ds.cia`, sont reconstruits avec les mêmes
+sources et ressources. Le CIA conserve son identifiant et porte la version 51.
+
 ## Validation
 
 La suite complète a réussi : **53 tests**, dont **73 124 portions générées**,
@@ -77,7 +85,7 @@ ouverture.
 Azahar 2126.2 a exécuté un parcours automatique isolé sur le pont horizontal
 à cheval sur les portions d'une grande salle de la mine, dans les deux sens.
 Le suivi, la continuité du décor, l'éclairage et les proportions de Link ont
-été observés. La compilation livrée est la version normale, sans ce parcours
+été observés, en mode natif et en 16/9. La compilation livrée est la version normale, sans ce parcours
 ni son texte de diagnostic.
 
 ## Limites de ce constat

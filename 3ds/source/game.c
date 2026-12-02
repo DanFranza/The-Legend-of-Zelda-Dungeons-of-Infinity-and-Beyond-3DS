@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "game_int.h"
+#include "camera.h"
 #include "prisoners.h"
 #include "village_arcade.h"
 #include "rooms.h"
@@ -356,8 +357,11 @@ static bool wall_without_push_floor(const Game *g, float x, float y, bool lower)
 		const ShopSite *s = &g->shops[i];
 		const RtRect *q = &s->rect;
 		const int inset = q->kind == RT_SHOP_GENERAL ? 8 : 0;
+		/* A general shop's rug is floor. Only the keeper's upper strip is
+		   solid; the customer must be able to reach the goods on the rug. */
+		const int bottom = q->kind == RT_SHOP_GENERAL ? (q->h - 8 < 32 ? q->h - 8 : 32) : q->h - 8;
 		if (s->lower == lower && q->w && x >= q->x + inset && x < q->x + q->w - inset &&
-		    y >= q->y + inset && y < q->y + q->h - 8) return true;
+		    y >= q->y + inset && y < q->y + bottom) return true;
 	}
 	for (int i = 0; i < g->nfixed_chests; i++) {
 		const FixedChest *s = &g->fixed_chests[i];
@@ -3742,6 +3746,23 @@ static void build_cell(Game *g)
 
 void game_rebuild(Game *g) { build_cell(g); }
 
+bool game_view_cell(const Game *g, int cx, int cy, Game *view)
+{
+	if (!g || !view || view == g || g->outside || g->tent || g->level <= 0 ||
+	    cx < 0 || cx >= DUN_GRID || cy < 0 || cy >= DUN_GRID ||
+	    g->cx < 0 || g->cx >= DUN_GRID || g->cy < 0 || g->cy >= DUN_GRID) return false;
+	const int room = g->dun.map[g->cy][g->cx];
+	if (room < 0 || g->dun.map[cy][cx] != room) return false;
+	*view = *g;
+	view->p.x += (g->cx - cx) * ROOM_W;
+	view->p.y += (g->cy - cy) * ROOM_H;
+	view->cx = cx; view->cy = cy;
+	view->trans.active = false;
+	view->auto_t = 0;
+	build_cell(view);
+	return true;
+}
+
 /* Open special rooms still get a compatible reward model with No Shops. */
 static void strip_shops(Game *g, uint32_t seed)
 {
@@ -4810,6 +4831,8 @@ static void begin_scroll(Game *g, int side, bool open)
 	Player *p = &g->p;
 	Transition *t = &g->trans;
 	const float sx = p->x, sy = p->y;
+	const RoomCamera camera = camera_room(g);
+	t->camera_from_x = camera.x; t->camera_from_y = camera.y;
 	memcpy(t->old, g->tiles, sizeof t->old);
 	memcpy(t->old_edges, g->edges, sizeof t->old_edges);
 	memcpy(t->old_secret, g->secret_edge, sizeof t->old_secret);
@@ -4846,6 +4869,11 @@ static void begin_scroll(Game *g, int side, bool open)
 	t->speed = open ? (h ? 0.8f : 1.4f) : side == SIDE_TOP ? 1.32f : 1.25f;
 	t->sx = sx;
 	t->sy = sy;
+	t->t = t->dur;
+	scroll_link(g);
+	const RoomCamera arrival = camera_room(g);
+	t->camera_to_x = arrival.x; t->camera_to_y = arrival.y;
+	t->t = 0;
 	scroll_link(g);
 }
 
@@ -8144,10 +8172,10 @@ void game_step(Game *g, const Input *in)
 	if (!unlocked && start_scroll(g, walking ? vx : 0, walking ? vy : 0)) return;
 	/* the scroll leaves Link just outside the new cell: the walk out of the door brings him in, the edge check must not send him back */
 	if (g->auto_t > 0) {}
-	else if (p->y < 4) change_room(g, 0, -1);
-	else if (p->y > ROOM_H - 4) change_room(g, 0, 1);
-	else if (p->x < 4) change_room(g, -1, 0);
-	else if (p->x > ROOM_W - 4) change_room(g, 1, 0);
+	else if (p->y < 4 && (p->y < 0 || g->level <= 0 || !dungeon_same_room(&g->dun, g->cx, g->cy, SIDE_TOP))) change_room(g, 0, -1);
+	else if (p->y > ROOM_H - 4 && (p->y > ROOM_H || g->level <= 0 || !dungeon_same_room(&g->dun, g->cx, g->cy, SIDE_BOTTOM))) change_room(g, 0, 1);
+	else if (p->x < 4 && (p->x < 0 || g->level <= 0 || !dungeon_same_room(&g->dun, g->cx, g->cy, SIDE_LEFT))) change_room(g, -1, 0);
+	else if (p->x > ROOM_W - 4 && (p->x > ROOM_W || g->level <= 0 || !dungeon_same_room(&g->dun, g->cx, g->cy, SIDE_RIGHT))) change_room(g, 1, 0);
 
 	if (g->outside && outside_step(g)) return;
 
