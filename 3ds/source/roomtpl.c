@@ -7,11 +7,11 @@
 
 #define NCLASSES 10
 #define SCREEN_W 256
-#define SCREEN_H 224
+#define SCREEN_H 256
 #define CELL 256
-#define Y_SHIFT 8 /* a 256-pixel template cell is shown in a 224-pixel screen */
+#define Y_SHIFT 0 /* keep the full source cell; cropping belongs to the camera */
 
-typedef struct { uint8_t w, h, mask; uint16_t nblocks, nzones, nprops; const uint8_t *shapes, *doors; } Tpl;
+typedef struct { uint8_t w, h, mask, subclass, flags; uint16_t nblocks, nzones, nprops; const uint8_t *shapes, *doors; } Tpl;
 
 static uint8_t *g_data;
 static Tpl *g_tpl[NCLASSES];
@@ -32,7 +32,7 @@ int roomtpl_count(int cls) { return cls >= 0 && cls < NCLASSES ? g_count[cls] : 
 bool roomtpl_load_memory(const uint8_t *data, long size)
 {
 	roomtpl_unload();
-	if (size < 7 || memcmp(data, "DOIT", 4) != 0 || (u16(data + 4) != 2 && u16(data + 4) != 3 && u16(data + 4) != 4) || (data[6] != 4 && data[6] != 7 && data[6] != NCLASSES)) return false;
+	if (size < 7 || memcmp(data, "DOIT", 4) != 0 || u16(data + 4) < 2 || u16(data + 4) > 5 || (data[6] != 4 && data[6] != 7 && data[6] != NCLASSES)) return false;
 	g_version = u16(data + 4); const int classes = data[6];
 	g_data = malloc((size_t)size);
 	if (!g_data) return false;
@@ -45,12 +45,13 @@ bool roomtpl_load_memory(const uint8_t *data, long size)
 		g_tpl[c] = calloc((size_t)(n ? n : 1), sizeof(Tpl));
 		if (!g_tpl[c]) goto bad;
 		for (int i = 0; i < n; i++) {
-			if (pos + (g_version >= 4 ? 41 : 9) > size) goto bad;
+			if (pos + (g_version >= 5 ? 43 : g_version >= 4 ? 41 : 9) > size) goto bad;
 			Tpl *t = &g_tpl[c][i];
 			t->w = g_data[pos]; t->h = g_data[pos + 1]; t->mask = g_data[pos + 2];
 			t->nblocks = u16(g_data + pos + 3); t->nzones = u16(g_data + pos + 5); t->nprops = u16(g_data + pos + 7);
 			pos += 9;
 			if (g_version >= 4) { t->doors = g_data + pos; pos += 32; }
+			if (g_version >= 5) { t->subclass = g_data[pos++]; t->flags = g_data[pos++]; if(t->flags & ~RT_NO_BOSS_ADJACENT) goto bad; }
 			long bytes = (long)t->nblocks * (g_version >= 3 ? 10 : 8) + ((long)t->nzones + t->nprops) * 8;
 			if (t->w < 1 || t->w > 4 || t->h < 1 || t->h > 4 || pos + bytes > size) goto bad;
 			if (g_version >= 3) for (int b = 0; b < t->nblocks; b++) if (g_data[pos + b * 10 + 8] < RT_WATER || g_data[pos + b * 10 + 8] > RT_RAIL_BOTH) goto bad;
@@ -191,7 +192,7 @@ static void deck_mark(RtDeck *deck, int cls, int index)
 	if (deck && index < RT_DECK_MODELS) deck->used[cls][index / 32] |= 1u << (index % 32);
 }
 
-static bool plan(int cls, int gw, int gh, uint32_t seed, int selected, int forced_transform, int section, uint32_t doors, RtDeck *deck, RtChoice *out)
+static bool plan(int cls, int gw, int gh, uint32_t seed, int selected, int forced_transform, int section, uint32_t doors, int subclass, bool boss_adjacent, RtDeck *deck, RtChoice *out)
 {
 	*out = (RtChoice){0};
 	if (cls < 0 || cls >= NCLASSES || g_count[cls] == 0) return false;
@@ -201,10 +202,17 @@ static bool plan(int cls, int gw, int gh, uint32_t seed, int selected, int force
 	for (int pass = deck ? 0 : 1; pass < 2; pass++) for (int i = 0; i < n; i++) {
 		const int index = (start + i) % g_count[cls];
 		const Tpl *t = &g_tpl[cls][index];
+		if (subclass >= 0 && (g_version < 5 || t->subclass != subclass)) continue;
+		if (boss_adjacent) {
+			bool excluded = (t->flags & RT_NO_BOSS_ADJACENT) != 0;
+			for(int b=0;g_version>=3 && b<t->nblocks;b++)if(t->shapes[b*10+8]==RT_HOLE)excluded=true;
+			if(excluded)continue;
+		}
 		if (!pass && deck_used(deck, cls, index)) continue;
 		for (int k = 0; k < 8; k++) {
 			int tr = (tstart + k) % 8;
 			if (selected >= 0 && tr != forced_transform) continue;
+			if (boss_adjacent && tr != 0) continue;
 			int w = tr >= 4 ? t->h : t->w, h = tr >= 4 ? t->w : t->h;
 			if (w != gw || h != gh || !((t->mask >> tr) & 1)) continue;
 			if (doors) {
@@ -235,12 +243,17 @@ static bool plan(int cls, int gw, int gh, uint32_t seed, int selected, int force
 
 bool roomtpl_plan(int cls, int gw, int gh, uint32_t seed, int section, uint32_t doors, RtDeck *deck, RtChoice *out)
 {
-	return plan(cls, gw, gh, seed, -1, 0, section, doors, deck, out);
+	return plan(cls, gw, gh, seed, -1, 0, section, doors, -1, false, deck, out);
+}
+
+bool roomtpl_plan_restricted(int cls, int gw, int gh, uint32_t seed, int section, uint32_t doors, int subclass, bool boss_adjacent, RtDeck *deck, RtChoice *out)
+{
+	return plan(cls, gw, gh, seed, -1, 0, section, doors, subclass, boss_adjacent, deck, out);
 }
 
 bool roomtpl_plan_fixed(int cls, int index, int gw, int gh, RtChoice *out)
 {
-	return plan(cls, gw, gh, 0, index, 0, -1, 0, NULL, out);
+	return plan(cls, gw, gh, 0, index, 0, -1, 0, -1, false, NULL, out);
 }
 
 static const Tpl *chosen_template(RtChoice c)
@@ -254,6 +267,18 @@ bool roomtpl_has_kind(RtChoice c, int kind)
 	if (!t || g_version < 3) return false;
 	for (int b = 0; b < t->nblocks; b++) if (t->shapes[b * 10 + 8] == kind) return true;
 	return false;
+}
+
+int roomtpl_subclass(RtChoice c)
+{
+	const Tpl *t=chosen_template(c);
+	return t && g_version>=5?t->subclass:-1;
+}
+
+bool roomtpl_no_boss_adjacent(RtChoice c)
+{
+	const Tpl *t=chosen_template(c);
+	return t && (t->flags & RT_NO_BOSS_ADJACENT);
 }
 
 bool roomtpl_lower_at(RtChoice c,int px,int py)
@@ -378,7 +403,7 @@ bool roomtpl_plan_special(int subclass, uint32_t doors, uint32_t seed, bool nati
 			if (native_first && pass && tr == 0) continue;
 			static const int original_transform[8] = { 0, 1, 2, 3, 7, 4, 5, 6 };
 			if ((SPECIAL_ROOM_DOORS[index][original_transform[tr]] & doors) != doors) continue;
-			if (plan(8, 1, 1, seed, index, tr, -1, 0, NULL, out)) { deck_mark(deck, 8, index); return true; }
+			if (plan(8, 1, 1, seed, index, tr, -1, 0, -1, false, NULL, out)) { deck_mark(deck, 8, index); return true; }
 		}
 	}
 	return false;
@@ -413,7 +438,7 @@ bool roomtpl_plan_section(int section, bool switch_wall, uint32_t doors, uint32_
 		for (int j = 0; j < 8; j++) {
 			int tr = (rotation + j) % 8, original = original_transform[tr];
 			if (SECTION_TRANSFORMS[original][info->section] != section || (info->doors[original] & doors) != doors) continue;
-			if (plan(7, 1, 1, seed, index, tr, section, 0, NULL, out)) { deck_mark(deck, 7, index); return true; }
+			if (plan(7, 1, 1, seed, index, tr, section, 0, -1, false, NULL, out)) { deck_mark(deck, 7, index); return true; }
 		}
 	}
 	return false;

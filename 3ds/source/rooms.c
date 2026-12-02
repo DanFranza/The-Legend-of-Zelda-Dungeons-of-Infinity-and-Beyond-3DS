@@ -37,11 +37,15 @@ bool rooms_load(const char *path)
 	ok = ok && rooms;
 	for (int i = 0; ok && i < count; i++) {
 		RoomData *r = &rooms[i];
-		if (end - p < 8 + ROWS * COLS * 3 + 2) { ok = false; break; }
+		/* The optional legacy/demo asset has fourteen rows. Dungeon cells
+		   now keep all sixteen source rows and are clipped by the camera. */
+		const int asset_rows=14;
+		if (end - p < 8 + asset_rows * COLS * 3 + 2) { ok = false; break; }
 		for (int d = 0; d < 4; d++) r->nbr[d] = (int16_t)rd16(&p);
-		memcpy(r->solid, p, ROWS * COLS);
-		p += ROWS * COLS;
-		for (int y = 0; y < ROWS; y++)
+		memset(r->solid,1,sizeof r->solid);
+		memcpy(r->solid, p, asset_rows * COLS);
+		p += asset_rows * COLS;
+		for (int y = 0; y < asset_rows; y++)
 			for (int x = 0; x < COLS; x++) r->tiles[y][x] = rd16(&p);
 		r->ninst = rd16(&p);
 		if (r->ninst > MAX_INST || end - p < r->ninst * 6) { ok = false; break; }

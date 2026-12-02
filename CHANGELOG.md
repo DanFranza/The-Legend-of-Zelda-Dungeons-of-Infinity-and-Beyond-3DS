@@ -4,6 +4,17 @@ These versions identify the patch, independently of the original game's version.
 
 ## Unreleased
 
+- 3DS v51: preserve sprite proportions in 16:9 by widening the camera view;
+  restore 256 × 256 source room geometry and continuous tracking within large
+  rooms. Compose visible cells with rotated, non-overlapping GPU masks, retain
+  Link's position across internal seams, and apply viewport-relative revival
+  effects. Repair stair-blocking props and suppress the extra ordinary treasure
+  when the source key-chest rule forbids it. Save format 38 requires a new run.
+  Validation: 53 tests, 73,124 screens, 6,216 stair traversals and 6,063 doorway
+  approaches passed; the large mine camera was checked in Azahar.
+
+- 3DS v50 (included in v51): add a saved Native / 16:9 display choice; retain source room subclasses and boss-adjacent constraints, preserve the identity of the boss approach room, and keep jail floors stable between screen visits. Game saves use format 37. Its stretched display and camera limitations are superseded by v51.
+
 - 3DS v49: repair disconnected pit routes, doorway alignment and arrival corridors; preserve wall/railing floors and stair collision layers, and keep progression objects and Kinstone rewards accessible. Validation: 50 tests passed, covering 73,124 screens, 6,216 stair traversals and 6,145 doorway approaches. Update the complete build without changing its filename.
 
 - 3DS v48: publish the native source tree and current build; carry forward arrival and staircase fixes from v46–v47.

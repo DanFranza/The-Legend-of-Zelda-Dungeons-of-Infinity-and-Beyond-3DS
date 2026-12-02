@@ -18,6 +18,37 @@ def template(w, h, blocks=(), zones=(), pots=()):
 
 
 class PackTest(unittest.TestCase):
+    def test_source_subclass_and_boss_adjacent_restrictions(self):
+        forbidden = template(256, 256)
+        forbidden['properties'] = [dict(name='NoBossAdjacent', value=True)]
+        hole = template(256, 256)
+        hole['Holes'] = [dict(x=64, y=64, width=32, height=32)]
+        good = template(256, 256)
+        other_family = template(256, 256)
+        data, _ = export_roomtpl.pack([[[forbidden, hole, good], [other_family]]])
+        runner = r'''
+#include "roomtpl.h"
+int main(int argc, char **argv) {
+    if(argc!=2 || !roomtpl_load(argv[1]))return 1;
+    RtChoice c;
+    for(unsigned seed=1;seed<=64;seed++) {
+        if(!roomtpl_plan_restricted(0,1,1,seed,-1,0,0,true,0,&c))return 2;
+        if(c.index!=2 || c.transform || roomtpl_subclass(c)!=0 || roomtpl_no_boss_adjacent(c))return 3;
+        if(!roomtpl_plan_restricted(0,1,1,seed,-1,0,1,false,0,&c) || c.index!=3)return 4;
+        if(roomtpl_plan_restricted(0,1,1,seed,-1,0,2,false,0,&c))return 5;
+    }
+    if(!roomtpl_plan_fixed(0,0,1,1,&c) || !roomtpl_no_boss_adjacent(c))return 6;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / 'data').write_bytes(data)
+            (tmp / 'test.c').write_text(runner)
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
+                            str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
+            subprocess.run([str(tmp / 'test'), str(tmp / 'data')], check=True)
+
     def test_pack_layout(self):
         classes = [[[template(256, 256, [(48, 48, 32, 40)], [(64, 64, 128, 64)], [(88, 96, 16, 16)])]], [], [], []]
         data, kept = export_roomtpl.pack(classes)
@@ -25,8 +56,9 @@ class PackTest(unittest.TestCase):
         self.assertEqual(data[:4], b'DOIT')
         w, h, mask, nb, nz, npr = struct.unpack_from('<3B3H', data, 9)
         self.assertEqual((w, h, mask, nb, nz, npr), (1, 1, 0b11111101, 1, 1, 1))
-        self.assertEqual(struct.unpack_from('<4HBB', data, 18 + 32), (48, 48, 32, 40, 1, 0))
-        self.assertEqual(struct.unpack_from('<2HBBH', data, 18 + 32 + 18), (88, 96, 0, 0, 0))
+        self.assertEqual(data[4:6], b'\x05\x00')
+        self.assertEqual(struct.unpack_from('<4HBB', data, 18 + 34), (48, 48, 32, 40, 1, 0))
+        self.assertEqual(struct.unpack_from('<2HBBH', data, 18 + 34 + 18), (88, 96, 0, 0, 0))
 
     def test_typed_terrain_and_legacy_reader(self):
         obj = lambda x: {'x': x, 'y': 48, 'width': 16, 'height': 16}
@@ -35,7 +67,10 @@ class PackTest(unittest.TestCase):
                      'RoomTransformationsAllowed': [True] + [False] * 7})
         item['Sections'][0]['Monuments'] = [obj(192)]
         item['FloorObjs'] = [dict(obj(224), gid=49)]
-        v4, _ = export_roomtpl.pack([[[item]]])
+        v5, _ = export_roomtpl.pack([[[item]]])
+        # A v4 header predates the source subclass and property flag bytes.
+        v4 = bytearray(v5[:50] + v5[52:])
+        v4[4] = 4
         header = struct.pack('<4sHBH3B3H', b'DOIT', 2, 4, 1, 1, 1, 1, 1, 0, 0)
         v2 = header + struct.pack('<4H', 32, 48, 16, 16) + struct.pack('<3H', 0, 0, 0)
         runner = r'''
@@ -53,8 +88,9 @@ int main(int argc, char **argv) {
             (tmp / 'test.c').write_text(runner)
             subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(HERE.parent / 'source'),
                             str(tmp / 'test.c'), str(HERE.parent / 'source/roomtpl.c'), '-o', str(tmp / 'test')], check=True)
-            for name, data, expected in [('v4', v4, '1:32:40 2:64:40 3:96:40 4:128:40 5:160:40 6:192:40 7:224:40 '),
-                                         ('v2', v2, '0:32:40 ')]:
+            for name, data, expected in [('v5', v5, '1:32:48 2:64:48 3:96:48 4:128:48 5:160:48 6:192:48 7:224:48 '),
+                                         ('v4', v4, '1:32:48 2:64:48 3:96:48 4:128:48 5:160:48 6:192:48 7:224:48 '),
+                                         ('v2', v2, '0:32:48 ')]:
                 (tmp / name).write_bytes(data)
                 self.assertEqual(subprocess.check_output([str(tmp / 'test'), str(tmp / name)], text=True), expected)
             # A leftward belt rotates and mirrors along with its template.
@@ -97,6 +133,9 @@ int main(int argc, char **argv) {
                 data, _ = export_roomtpl.pack([[[item]]])
                 (tmp / 'data').write_bytes(data)
                 out = subprocess.check_output([str(tmp / 'test'), str(tmp / 'data')], text=True)
+                # Geometry is retained in source coordinates; camera cropping
+                # no longer subtracts eight pixels from every cell's shapes.
+                expected = [(x, y + 8, w, h, kind) for x, y, w, h, kind in expected]
                 self.assertEqual([tuple(map(int, line.split())) for line in out.splitlines()], expected)
 
     def test_all_ten_classes_and_inner_wall_kinds(self):
@@ -108,7 +147,7 @@ int main(int argc, char **argv) {
         self.assertEqual((count, data[6]), (1, 10))
         header = 7 + 9 * 2 + 2
         self.assertEqual(struct.unpack_from('<3B3H', data, header)[3], 4)
-        self.assertEqual([data[header + 9 + 32 + i * 10 + 8] for i in range(4)], [164, 167, 29, 105])
+        self.assertEqual([data[header + 9 + 34 + i * 10 + 8] for i in range(4)], [164, 167, 29, 105])
         runner = r'''
 #include "roomtpl.h"
 int main(int argc, char **argv) {
@@ -169,7 +208,7 @@ int main(int argc, char **argv) {
         data, _ = export_roomtpl.pack([[[item]]])
         header = 9
         count = struct.unpack_from('<3B3H', data, header)[3]
-        kinds = [data[header+9+32+i*10+8] for i in range(count)]
+        kinds = [data[header+9+34+i*10+8] for i in range(count)]
         self.assertEqual(kinds, [98, 165, 164, 164, 165, 166, 168, 169])
 
     def test_section_models_are_selected_for_original_section_families(self):
@@ -245,8 +284,8 @@ int main(int argc, char **argv) {
         for (int i = 0; i < s.nblocks; i++) {
             if (s.blocks[i].kind == RT_BRIDGE_H) {
                 horizontal++;
-                if (y == 0 && (s.blocks[i].y != 210 || s.blocks[i].h != 28)) return 3;
-                if (y == 1 && (s.blocks[i].y != -14 || s.blocks[i].h != 28)) return 4;
+                if (y == 0 && (s.blocks[i].y != 240 || s.blocks[i].h != 32)) return 3;
+                if (y == 1 && (s.blocks[i].y != -16 || s.blocks[i].h != 32)) return 4;
             }
             if (s.blocks[i].kind == RT_BRIDGE_V) vertical++;
         }
@@ -361,8 +400,8 @@ int main(int argc, char **argv) {
     RoomShapes s;
     if (argc != 2 || !roomtpl_load(argv[1]) || !roomtpl_pick(0, 1, 1, 3, 0, 0, &s) || s.nblocks != 2) return 1;
     RtRect a = s.blocks[0], b = s.blocks[1];
-    return !(a.kind == RT_LOWER_FLOOR && a.x == 48 && a.y == 32 && a.w == 72 && a.h == 80 &&
-             b.kind == RT_STAIR_LOW_LEFT && b.x == 104 && b.y == 40 && b.w == 24 && b.h == 32);
+    return !(a.kind == RT_LOWER_FLOOR && a.x == 48 && a.y == 40 && a.w == 72 && a.h == 80 &&
+             b.kind == RT_STAIR_LOW_LEFT && b.x == 104 && b.y == 48 && b.w == 24 && b.h == 32);
 }
 '''
         with tempfile.TemporaryDirectory() as directory:

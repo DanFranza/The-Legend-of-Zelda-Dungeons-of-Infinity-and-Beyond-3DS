@@ -17,7 +17,7 @@ static UiAction tap(Ui *u, Game *g, uint32_t pressed)
 /* What the front end is given to show of the settings. */
 static FrontSettings shown(const Ui *u)
 {
-	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys };
+	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen };
 	return st;
 }
 
@@ -456,12 +456,19 @@ static void front_tests(Ui *u, Game *g)
 	tap(u, g, UI_DOWN);
 	CHECK(tap(u, g, UI_OK) == ACT_VOLUME && !u->crt);
 	CHECK(tap(u, g, UI_LEFT) == ACT_VOLUME && u->crt);
+	tap(u, g, UI_DOWN);
+	CHECK(f->sel_side==4 && !u->widescreen);
+	CHECK(tap(u, g, UI_OK)==ACT_VOLUME && u->widescreen);
+	CHECK(tap(u, g, UI_LEFT)==ACT_VOLUME && !u->widescreen);
 	{
-		FrontSettings st = { 3, 4, false, { { 0 } } };
+		FrontSettings st = { 3, 4, false, { { 0 } }, false };
 		controls_defaults(&st.keys);
 		front_setting_value(&st, 1, text); CHECK(!strcmp(text, "3"));
 		front_setting_value(&st, 2, text); CHECK(!strcmp(text, "4"));
 		front_setting_value(&st, 3, text); CHECK(!strcmp(text, "Off"));
+		front_setting_value(&st, 4, text); CHECK(!strcmp(text, "Native"));
+		st.widescreen=true;
+		front_setting_value(&st, 4, text); CHECK(!strcmp(text, "16:9"));
 	}
 	tap(u, g, UI_BACK);
 	CHECK(f->side == FM_NONE && f->main == FM_OPTIONS && f->sel_main == 2);
@@ -706,6 +713,10 @@ int main(void)
 	CHECK(u.cursor == OPT_CRT && u.crt);
 	CHECK(ui_step(&u, &g, UI_LEFT) == ACT_VOLUME && !u.crt && u.music_vol == 1 && u.sfx_vol == VOLUME_MAX - 1);
 	CHECK(ui_step(&u, &g, UI_OK) == ACT_VOLUME && u.crt);
+	ui_step(&u, &g, UI_DOWN);
+	CHECK(u.cursor==OPT_DISPLAY && !u.widescreen);
+	CHECK(ui_step(&u, &g, UI_OK)==ACT_VOLUME && u.widescreen);
+	CHECK(ui_step(&u, &g, UI_LEFT)==ACT_VOLUME && !u.widescreen);
 	ui_step(&u, &g, UI_DOWN);
 	CHECK(u.cursor == OPT_BACK && ui_step(&u, &g, UI_RIGHT) == ACT_NONE && u.crt);
 	ui_step(&u, &g, UI_OK);
@@ -953,11 +964,17 @@ int main(void)
 
 	/* settings persist and bad files are ignored */
 	ui_init(&u, 0);
-	u.sfx_vol = 3; u.music_vol = 9; u.crt = false;
+	u.sfx_vol = 3; u.music_vol = 9; u.crt = false; u.widescreen = true;
 	CHECK(ui_settings_save(&u, "/tmp/doi_settings.bin"));
 	static Ui v;
 	ui_init(&v, 0);
-	CHECK(v.crt && ui_settings_load(&v, "/tmp/doi_settings.bin") && v.sfx_vol == 3 && v.music_vol == 9 && !v.crt);
+	CHECK(v.crt && !v.widescreen && ui_settings_load(&v, "/tmp/doi_settings.bin") && v.sfx_vol == 3 && v.music_vol == 9 && !v.crt && v.widescreen);
+	FILE *display = fopen("/tmp/doi_settings.bin", "r+b");
+	fseek(display, 7, SEEK_SET); fputc(2, display); fclose(display);
+	CHECK(!ui_settings_load(&v, "/tmp/doi_settings.bin") && v.widescreen);
+	display = fopen("/tmp/doi_settings.bin", "r+b");
+	fseek(display, 7, SEEK_SET); fputc(0, display); fclose(display);
+	CHECK(ui_settings_load(&v, "/tmp/doi_settings.bin") && !v.widescreen);
 	/* settings written before the CRT option (byte 6 zero) load with it on */
 	FILE *old = fopen("/tmp/doi_settings.bin", "r+b");
 	fseek(old, 6, SEEK_SET); fputc(0, old); fclose(old);

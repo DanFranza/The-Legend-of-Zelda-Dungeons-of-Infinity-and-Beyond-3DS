@@ -743,16 +743,16 @@ static void migration_cases(void)
 	FILE *f = fopen(path, "rb"); CHECK(f != NULL); uint8_t raw[65536];
 	size_t n = f ? fread(raw, 1, sizeof raw, f) : 0; if (f) fclose(f);
 	CHECK(n > 8); if (n > 8) {
-		raw[4] = 35; uint32_t sum = fnv(raw, n - 4); memcpy(raw + n - 4, &sum, 4);
+		raw[4] = 37; uint32_t sum = fnv(raw, n - 4); memcpy(raw + n - 4, &sum, 4);
 		f = fopen(path, "wb"); CHECK(f != NULL); if (f) { fwrite(raw, 1, n, f); fclose(f); }
 	}
 	CHECK(!save_read(&g, path));
-	remove("/tmp/doi_old_generation.bin.pre-v36.bak");
+	remove("/tmp/doi_old_generation.bin.pre-v38.bak");
 	CHECK(save_write(&g, path));
-	uint8_t backup[65536]; f = fopen("/tmp/doi_old_generation.bin.pre-v36.bak", "rb"); CHECK(f != NULL);
+	uint8_t backup[65536]; f = fopen("/tmp/doi_old_generation.bin.pre-v38.bak", "rb"); CHECK(f != NULL);
 	size_t bn = f ? fread(backup, 1, sizeof backup, f) : 0; if (f) fclose(f);
 	CHECK(bn == n && memcmp(raw, backup, n) == 0 && save_read(&g, path));
-	remove(path); remove("/tmp/doi_old_generation.bin.pre-v36.bak");
+	remove(path); remove("/tmp/doi_old_generation.bin.pre-v38.bak");
 }
 
 
@@ -1440,7 +1440,7 @@ static void outside_start_cases(void)
 		int up = 0, down = 0, shut = 0;
 		for (int x = 8; x <= ROOM_W - 8; x += 2) {
 			if (fits(&g, below, (float)x, 20) && cross(&g, below, (float)x, 20, DIR_UP) == above) up++;
-			if (fits(&g, above, (float)x, ROOM_H - 20) && cross(&g, above, (float)x, ROOM_H - 20, DIR_DOWN) == below) down++;
+			if (fits(&g, above, (float)x, OUTSIDE_VIEW_H - 20) && cross(&g, above, (float)x, OUTSIDE_VIEW_H - 20, DIR_DOWN) == below) down++;
 			if (fits(&g, below, (float)x, 112) && cross(&g, below, (float)x, 112, DIR_UP) == -1) shut++;
 		}
 		CHECK(up >= 1 && down >= 1 && shut >= 1);
@@ -4274,6 +4274,18 @@ static void scroll_case(int side, bool open)
 	g.p.hurt = 0;
 	CHECK(!g.trans.active && g.auto_t == 0);
 	int n = 0;
+	if(open){
+		/* Inside one room there is no camera transition or automatic walk.
+		   World-space Link moves continuously across the storage boundary. */
+		while(g.cx==cx && g.cy==cy && n++<200){
+			const float wx=g.cx*ROOM_W+g.p.x,wy=g.cy*ROOM_H+g.p.y;
+			step(&g,go[side],0);
+			CHECK(!g.trans.active && !g.auto_t);
+			CHECK(fabsf(g.cx*ROOM_W+g.p.x-wx)<=1.51f && fabsf(g.cy*ROOM_H+g.p.y-wy)<=1.51f);
+		}
+		CHECK(g.cx==cx+T_SDX[side] && g.cy==cy+T_SDY[side]);
+		return;
+	}
 	while (!g.trans.active && n++ < 200) step(&g, go[side], 0);
 	CHECK(g.trans.active && g.trans.side == side && g.cx == cx + T_SDX[side] && g.cy == cy + T_SDY[side]);
 	if (!g.trans.active) return;
@@ -4982,7 +4994,7 @@ static void source_merchants_and_chests(const char *path)
 			for (int j = 0; j < g.nfixed_chests; j++) fixed[g.fixed_chests[j].rect.kind - RT_CHEST_FIXED_RANDOM]++;
 			if (!game_shop(&g, offers)) continue;
 			stores++;
-			g.p.x = 128; g.p.y = 175;
+			g.p.x = 128; g.p.y = 183;
 			g.p.lower_floor = g.shops[0].lower;
 			if (!game_player_free(&g, g.p.x, g.p.y)) {
 				bool entry = false;
@@ -5033,6 +5045,7 @@ static void source_merchants_and_chests(const char *path)
 		memset(g.enemies, 0, sizeof g.enemies);
 		const RtRect door = g.mine_store[i];
 		CHECK(door.w == 96 && door.h == 88);
+		g.p.x=128;g.p.y=144; /* source-space point, formerly cropped by 8px */
 		g.p.lower_floor = g.mine_store_lower[i]; g.p.dir = DIR_UP;
 		CHECK(g.p.lower_floor);
 		CHECK(village_target_reachable(&g, door.x + door.w / 2 - 8, door.y + door.h + 12, 10, 6));
@@ -6039,7 +6052,7 @@ static void mine_bridge_cases(const char *path)
 	/* Walk the horizontal bridge through the seam between two screens. */
 	CHECK(game_restore(&g, 10, 123, 3, 2, g.seen));
 	for (int i = 0; i < MAX_ENEMIES; i++) g.enemies[i].alive = false;
-	g.p.x = 232; g.p.y = 218; g.p.state = PS_FREE; g.p.hurt = 0;
+	g.p.x = 232; g.p.y = 248; g.p.state = PS_FREE; g.p.hurt = 0;
 	int bridge_hp = g.p.hp;
 	for (int i = 0; i < 65; i++) step(&g, IN_RIGHT, 0);
 	CHECK(g.cx == 4 && g.cy == 2 && g.p.hp == bridge_hp && !g.fall_timer);
@@ -6055,16 +6068,16 @@ static void mine_bridge_cases(const char *path)
 		for (int i = 0; i < 20; i++) step(&g, 0, 0);
 		CHECK(g.p.hp == hp && g.fall_timer == 0);
 		/* The same rails block an upper crossing but do not block the lower route. */
-		g.p.x = 93; g.p.y = 166;
+		g.p.x = 93; g.p.y = 174;
 		for (int i = 0; i < 50; i++) step(&g, IN_RIGHT, 0);
 		CHECK(g.p.x < 107 && !g.fall_timer);
 		/* Enter the lower path through the mine's original stairs. */
-		g.p.x = 88; g.p.y = 210;
+		g.p.x = 88; g.p.y = 218;
 		step(&g, IN_UP, 0);
 		CHECK(g.stair_dir);
 		for (int i = 0; i < 80 && g.stair_dir; i++) step(&g, 0, 0);
-		CHECK(g.p.lower_floor && g.p.y < 184);
-		while (g.p.y > 166) if (!game_move_link(&g, 0, fmaxf(166 - g.p.y, -1))) break;
+		CHECK(g.p.lower_floor && g.p.y < 192);
+		while (g.p.y > 174) if (!game_move_link(&g, 0, fmaxf(174 - g.p.y, -1))) break;
 		for (int i = 0; i < 50; i++) step(&g, IN_RIGHT, 0);
 		CHECK(g.p.x >= 160 && g.p.lower_floor && !g.fall_timer);
 		for (int i = 0; i < 100 && g.p.x > 90; i++) step(&g, IN_LEFT, 0);
@@ -6072,7 +6085,7 @@ static void mine_bridge_cases(const char *path)
 		CHECK(save_write(&g, "/tmp/doi_mine_bridge.bin")); game_init(&h);
 		CHECK(save_read(&h, "/tmp/doi_mine_bridge.bin") && h.p.lower_floor && h.tiles[by][bx] == g.tiles[by][bx]);
 		for (int i = 0; i < MAX_ENEMIES; i++) h.enemies[i].alive = false;
-		h.p.x = 128; h.p.y = 110; h.fall_valid = false;
+		h.p.x = 128; h.p.y = 118; h.fall_valid = false;
 		step(&h, 0, 0);
 		CHECK(h.fall_timer > 0); /* the deck does not fill a hole for someone underneath */
 		remove("/tmp/doi_mine_bridge.bin");
@@ -6337,7 +6350,7 @@ static void village_door_cases(const char *dungeon_path, const char *path)
 		int ri = g.dun.map[door->dest_y][door->dest_x];
 		int inside_y = door->dest_y + g.dun.rooms[ri].gh - 1;
 		CHECK(g.cx == door->dest_x && g.cy == inside_y && game_player_free(&g, g.p.x, g.p.y));
-		g.p.x = 128; g.p.y = 175; g.p.dir = DIR_DOWN; step(&g, 0, IN_ACTION);
+		g.p.x = 128; g.p.y = 183; g.p.dir = DIR_DOWN; step(&g, 0, IN_ACTION);
 		CHECK(g.cx == cx && g.cy == cy && game_player_free(&g, g.p.x, g.p.y));
 		g.p.dir = DIR_UP; step(&g, 0, IN_ACTION);
 		CHECK(g.cx == door->dest_x && g.cy == inside_y);
@@ -6392,13 +6405,17 @@ static void village_door_cases(const char *dungeon_path, const char *path)
 	for (unsigned i = 0; i < VILLAGE_MACHINE_COUNT; i++) {
 		const VillageMachine *m = &VILLAGE_MACHINES[i];
 		int cx = m->template_index == 6 ? 1 : 0;
-		g.p.x = 128; g.p.y = 175;
+		/* The pub's upper arcade has a wall across y=152..200. Start
+		   within this section rather than inside that source wall. */
+		g.p.x = 48; g.p.y = 136;
 		CHECK(game_restore(&g, 6, 5, cx, 6, g.seen));
 		CHECK(game_wall(&g, m->x, m->y - 16));
 		CHECK(!game_wall(&g, m->x, m->y + 1));
 		CHECK(village_target_reachable(&g, m->x, m->y + 8, 6, 6));
 		g.p.x = m->x; g.p.y = m->y + 8; g.p.dir = DIR_DOWN; CHECK(game_player_free(&g, g.p.x, g.p.y));
 		step(&g, 0, IN_ACTION); CHECK(g.village_machine == 0);
+		/* Facing away may legitimately address the nearby pub NPC. */
+		g.dlg.active=false;g.quest_phase=0;g.quest_offer=false;
 		g.p.dir = DIR_UP; step(&g, 0, IN_ACTION); CHECK(g.village_machine == m->kind);
 		ui_step(&machine_ui, &g, 0);
 		CHECK(machine_ui.screen == (m->kind == VAM_CLAW ? SCR_CLAW : m->kind == VAM_POKER ? SCR_POKER : SCR_SLOT));
@@ -6846,6 +6863,25 @@ static void narrow_passage_and_guard_cases(void)
 	}
 }
 
+/* A source key chest without a separate section suppresses the ordinary
+   treasure candidate, including on revisits after taking the key. */
+static void key_treasure_route_case(const char *dungeon_path,const char *path)
+{
+	static Game g;game_init(&g);CHECK(dungeon_load(dungeon_path) && roomtpl_load(path));
+	CHECK(game_start_level(&g,9,7));g.cx=2;g.cy=6;game_rebuild(&g);
+	CHECK(g.key_x>=0 && g.tiles[g.key_y][g.key_x]==TILE_KEY_CHEST);
+	CHECK(game_routes_valid(&g));
+	for(int pass=0;pass<2;pass++){
+		for(int y=0;y<ROWS;y++)for(int x=0;x<COLS;x++)CHECK(g.tiles[y][x]!=7);
+		const int cell=g.cy*DUN_GRID+g.cx;
+		g.looted[cell]|=LOOTED_OBJECTIVE_KEY;
+		g.key_chest_open[cell/32]|=1u<<(cell%32);
+		game_rebuild(&g);
+		CHECK(g.tiles[g.key_y][g.key_x]==TILE_KEY_CHEST_OPEN);
+	}
+	roomtpl_unload();
+}
+
 int main(int argc, char **argv)
 {
 	fidelity_gameplay_cases();
@@ -6872,6 +6908,7 @@ int main(int argc, char **argv)
 	if (argc > 3) audiopack_cases(argv[3]);
 	if (argc > 1) dungeon_cases(argv[1]);
 	if (argc > 2) {
+		key_treasure_route_case(argv[1],argv[2]);
 		village_door_cases(argv[1], argv[2]);
 		quest_locations_cases(argv[1], argv[2]);
 		pezo_letter_cases(argv[1], argv[2]);

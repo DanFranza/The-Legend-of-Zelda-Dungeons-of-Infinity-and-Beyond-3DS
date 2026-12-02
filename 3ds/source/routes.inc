@@ -196,6 +196,7 @@ static int nav_move_prop(Game *g,int x,int y,bool lower,uint8_t movable[ROWS][CO
 	int bx=-1,by=-1,best=INT_MAX;
 	const Mask chest={0,0,15,15,0,0,0,NULL};
 	for(int yy=2;yy<ROWS-2;yy++)for(int xx=2;xx<COLS-2;xx++){
+		if(xx==x && yy==y)continue;
 		const int proximity=(abs(xx-x)+abs(yy-y))*16;
 		if(proximity>=best)continue;
 		const int t=g->tiles[yy][xx];
@@ -249,9 +250,22 @@ static int nav_move_prop(Game *g,int x,int y,bool lower,uint8_t movable[ROWS][CO
 	return nav_chest_front(bx,by,lower);
 }
 
+static int nav_goal_score(const int *goals,int ng,const int stairs[MAX_INTERIOR_STAIRS][2],int ns,bool joins)
+{
+	int score=0;
+	for(int root=0;root<ng;root++){
+		nav_search(goals[root],stairs,ns);
+		for(int k=root;k<ng;k++)if((joins || (goals[k]>=NAV_N)==(goals[root]>=NAV_N)) &&
+		    nav.dist[goals[k]]!=UINT32_MAX)score++;
+	}
+	return score;
+}
+
 static bool cell_routes(Game *g,bool repair)
 {
 	if(g->outside || g->tent || g->level<=0 || g->level==6 || g->level==10)return true;
+	const bool requested_repair=repair;
+	static int relocation_depth;
 	uint8_t movable[ROWS][COLS];DunSide doors[4];bool jail_open[MAX_PRISON_JAILS];
 	for(int i=0;i<g->njails;i++){
 		jail_open[i]=g->jails[i].opened;
@@ -367,9 +381,52 @@ static bool cell_routes(Game *g,bool repair)
 		/* Re-evaluate repaired geometry with pits forbidden. */
 		if(pass==0)repair=false;
 	}
+	/* A chest can be usable from the entrance while still blocking the
+	   only route to a stair. Check whether removing one solid prop joins
+	   the disconnected goals, then relocate it on the same floor. */
+	bool relocated=false;
+	if(!valid && requested_repair && relocation_depth<4 && ng){
+		const int before=nav_goal_score(goals,ng,stairs,ns,g->relief.nstairs!=0);
+		for(int y=1;y<ROWS-1 && !relocated;y++)for(int x=1;x<COLS-1 && !relocated;x++){
+			const int tile=g->tiles[y][x];
+			if(tile!=6 && tile!=7 && tile!=TILE_KEY_CHEST && tile!=TILE_CRYSTAL)continue;
+			const bool lower=prop_floor(g,x,y);
+			g->tiles[y][x]=0;
+			for(int at=0;at<NAV_TOTAL;at++)nav.cost[at]=nav_point_cost(g,at,false);
+			const bool improves=nav_goal_score(goals,ng,stairs,ns,g->relief.nstairs!=0)>before;
+			g->tiles[y][x]=tile;
+			int root=goals[0];
+			for(int k=0;k<ng;k++)if((goals[k]>=NAV_N)==lower){root=goals[k];break;}
+			if(improves)relocated=nav_move_prop(g,x,y,lower,movable,root,stairs,ns,false,goals,ng)>=0;
+		}
+		/* Two consecutive blockers can hide any improvement from moving
+		   either alone. Reserve the second prop's square while finding a
+		   placement for the first; the next bounded pass handles the second. */
+		for(int a=COLS+1;a<(ROWS-1)*COLS && !relocated;a++){
+			const int ax=a%COLS,ay=a/COLS,ta=g->tiles[ay][ax];
+			if(!ax || ax==COLS-1 || (ta!=6 && ta!=7 && ta!=TILE_KEY_CHEST && ta!=TILE_CRYSTAL))continue;
+			for(int b=a+1;b<(ROWS-1)*COLS && !relocated;b++){
+				const int bx=b%COLS,by=b/COLS,tb=g->tiles[by][bx];
+				if(!bx || bx==COLS-1 || (tb!=6 && tb!=7 && tb!=TILE_KEY_CHEST && tb!=TILE_CRYSTAL))continue;
+				const bool lower=prop_floor(g,ax,ay);
+				g->tiles[ay][ax]=g->tiles[by][bx]=0;
+				for(int at=0;at<NAV_TOTAL;at++)nav.cost[at]=nav_point_cost(g,at,false);
+				const bool improves=nav_goal_score(goals,ng,stairs,ns,g->relief.nstairs!=0)>before;
+				g->tiles[ay][ax]=ta;
+				if(improves){
+					const uint8_t reserved=movable[by][bx];movable[by][bx]=tb;
+					int root=goals[0];for(int k=0;k<ng;k++)if((goals[k]>=NAV_N)==lower){root=goals[k];break;}
+					relocated=nav_move_prop(g,ax,ay,lower,movable,root,stairs,ns,false,goals,ng)>=0;
+					movable[by][bx]=reserved;
+				}
+				g->tiles[by][bx]=tb;
+			}
+		}
+	}
 	memcpy(g->edges,doors,sizeof doors);
 	for(int i=0;i<g->njails;i++)g->jails[i].opened=jail_open[i];
 	for(int y=0;y<ROWS;y++)for(int x=0;x<COLS;x++)if(movable[y][x])g->tiles[y][x]=movable[y][x];
+	if(relocated){relocation_depth++;valid=cell_routes(g,true);relocation_depth--;}
 	return valid;
 }
 

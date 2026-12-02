@@ -24,9 +24,24 @@ The result is `doi3ds.3dsx`. Run the tests with `python3 -m unittest discover -s
 
 ## Status
 
+**Natural 16:9 and continuous room camera (v51).** Display uses uniform scaling
+and a wider field of view, preserving sprite proportions. Large rooms follow
+Link continuously using the source 256 × 256 geometry, the 22-pixel vertical
+bias and the original room bounds. Storage-cell boundaries no longer trigger
+an automatic screen scroll. Small rooms remain centred with side borders.
+Options offers **Display: Native / 16:9**, both before and during play. The
+bottom screen retains its own scale. Save format **38** requires a new run;
+older saves are backed up before replacement. See
+[docs/FIDELITY-V51.md](docs/FIDELITY-V51.md) for evidence and remaining limits.
+
+**Castle Prison model rules (v50, included).** Source model subclasses, special
+model priority, boss-adjacent exclusions and jail floors are retained. The
+historical [v50 report](docs/FIDELITY-V50.md) describes the earlier display
+implementation, replaced by v51.
+
 **Traversal safety and two heights (v49).** A finished dungeon screen is checked with Link's actual wall mask on both floors. Required doors, stair landings, keys, chests and switches are checked after scenery and progression objects have been placed. A disconnected pit crossing receives a narrow floor route; an unreachable progression prop can move to a reachable position on the same floor. Locks, secrets and coloured gates retain their real state. Door approaches reserve the complete receiving walk, including deep or stepped wall faces, and alignment assistance covers the visible door frame consistently. Common walls and railings retain GameMaker's explicit floor; an upper staircase uses the upper collision and drawing layer during travel, restoring its origin floor if interrupted. Key candidates inherit their actual source floor. Upper wall faces and railings cover actors below them, including during screen transitions.
 
-The dedicated navigation regression includes an isolated entrance surrounded by pits, all four stair orientations in both directions, offset doorway approaches and generated screens across 200 seeds per dungeon level. See `tests/navigation_test.c` and [docs/FIDELITY-V49.md](docs/FIDELITY-V49.md) for results and limits. The large-room camera still uses the port's screen-sized cells; this update does not claim pixel-perfect camera parity or validation on physical hardware. Game save format remains 36.
+The dedicated navigation regression includes an isolated entrance surrounded by pits, all four stair orientations in both directions, offset doorway approaches and generated screens across 200 seeds per dungeon level. See `tests/navigation_test.c` and [docs/FIDELITY-V49.md](docs/FIDELITY-V49.md) for results and limits. The camera and save-format notes in this historical v49 entry are superseded by v51. Physical-hardware validation remains outstanding.
 
 **Castle Prison (v48).** Cells are planned individually for the full room. Forced cells precede optional cells; optional sites use the original 80% room-level roll, section/orientation rules, NoPrisoner and DoorCheckWide properties. Door tests use the original 32x24 and 24x32 masks, including secret doors. All three cell types are present, including the lock moved from a door to the centre key block, removed six ticks after unlocking. Multiple cells retain their own prisoner, dialogue, animation, movement and save state. The original bar tiles, open right-hand panels, sprite origins, mirrored poses, shadow and prisoner animation rates are imported. Link must face the actual prisoner to speak; opening dialogue pauses enemies immediately. Current game save format: **36**, earlier game saves are rejected; profiles remain usable.
 

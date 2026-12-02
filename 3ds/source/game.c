@@ -91,7 +91,7 @@ static bool outside_solid(const Game *g, int cell, const Box *a, bool bushes)
 
 static bool outside_hit(const Game *g, int cell, const Box *a)
 {
-	if (a->l < 0 || a->t < 0 || a->r > ROOM_W || a->b > ROOM_H) return true;
+	if (a->l < 0 || a->t < 0 || a->r > ROOM_W || a->b > OUTSIDE_VIEW_H) return true;
 	return outside_solid(g, cell, a, true);
 }
 
@@ -1345,7 +1345,7 @@ static bool outline_connects(const Game *g, bool lower, bool mixed, int extra_x,
 	}
 	if (g->tent) {
 		points[count][0] = (TENT_X * TILE - 16) / WALL_STEP;
-		points[count++][1] = (TENT_Y * TILE + 8) / WALL_STEP;
+		points[count++][1] = (TENT_Y * TILE + TILE) / WALL_STEP;
 	} else if (!mixed || !count) {
 		points[count][0] = WALL_COLS / 2;
 		points[count++][1] = WALL_ROWS / 2;
@@ -1585,15 +1585,26 @@ static void read_relief(RoomRelief *out, const RoomShapes *shapes)
 	}
 }
 
+static bool plan_geometry(const Game *g, const DunRoom *r, int cls, uint32_t seed,
+    int section, uint32_t doors, bool boss_adjacent, RtDeck *deck, RtChoice *choice)
+{
+	/* Class 3 contains distinct horizontal and vertical source families.
+	   Matching only the transformed dimensions loses that distinction.
+	   Castle Prison's obstacle selector permits only subclass 0 (pit). */
+	const int subclass = cls == 3 ? (r->gw == 1 ? (r->gh == 1 ? 0 : 1) : 2) :
+	    cls == 6 && g->level == 3 ? 0 : -1;
+	return roomtpl_plan_restricted(cls,r->gw,r->gh,seed,section,doors,subclass,boss_adjacent,deck,choice);
+}
+
 static void plan_room_model(const Game *g, int room, RtDeck *deck, RtChoice *choice)
 {
 	const DunRoom *r = &g->dun.rooms[room];
 	uint32_t s = g->seed ^ (uint32_t)(g->level * 977 + room * 131);
-	bool upper = false, lower = false, warp_dest = false, boss_adjacent = false;
+	bool upper = false, lower = false, warp_dest = false;
+	const bool boss_adjacent = room == g->dun.boss_adjacent;
 	for (int i = 0; i < r->ndoors; i++) {
 		const DunDoor *d = &r->doors[i];
 		if (d->lower) lower = true; else upper = true;
-		if (g->dun.boss_room >= 0 && d->link == g->dun.boss_room) boss_adjacent = true;
 	}
 	for (int i = 0; i < g->dun.nrooms; i++) if (g->dun.rooms[i].warp == room) warp_dest = true;
 	const int normal_class = g->level == 6 ? 4 : g->level == 10 ? 5 :
@@ -1664,18 +1675,20 @@ static void plan_room_model(const Game *g, int room, RtDeck *deck, RtChoice *cho
 			int model = r->special == 7 && r->gy == 0 && r->gx <= 2 ? 36 + r->gx : id >= 0 ? index[id] : -1;
 			if (model >= 0) picked = roomtpl_plan_fixed(5, model, r->gw, r->gh, choice);
 		}
-		if (!picked && g->level != 6 && g->level != 10 && r->gw == 1 && r->gh == 1 && r->section > 0 &&
+		/* Dungeon_RoomInit exits after choosing class 3 for SpecialObj
+		   8/9: a section must never replace that prison-room family. */
+		if (!picked && cls != 3 && g->level != 6 && g->level != 10 && r->gw == 1 && r->gh == 1 && r->section > 0 &&
 		    (r->section > 20 || (!r->section_wall && s % 5u == 0)))
 			picked = roomtpl_plan_section(r->section, r->section_wall != 0, doors, s, deck, choice);
 		if (!picked && r->section_wall && r->section > 0)
-			picked = roomtpl_plan(cls, r->gw, r->gh, s, r->section, 0, deck, choice);
+			picked = plan_geometry(g,r,cls,s,r->section,0,boss_adjacent,deck,choice);
 		if (!picked && doors && g->level != 6 && g->level != 10) {
-			picked = roomtpl_plan(cls, r->gw, r->gh, s, -1, doors, deck, choice);
+			picked = plan_geometry(g,r,cls,s,-1,doors,boss_adjacent,deck,choice);
 			if (!picked && cls == 6)
-				picked = roomtpl_plan(normal_class, r->gw, r->gh, s, -1, doors, deck, choice);
+				picked = plan_geometry(g,r,normal_class,s,-1,doors,boss_adjacent,deck,choice);
 		}
-		if (!picked && !roomtpl_plan(cls, r->gw, r->gh, s, -1, 0, deck, choice))
-			roomtpl_plan(0, r->gw, r->gh, s, -1, 0, deck, choice);
+		if (!picked && !plan_geometry(g,r,cls,s,-1,0,boss_adjacent,deck,choice))
+			plan_geometry(g,r,0,s,-1,0,boss_adjacent,deck,choice);
 	}
 }
 
@@ -1828,7 +1841,7 @@ static int apply_template(Game *g, const DunSide sides[4], RoomShapes *shapes)
 		const VillageDoor *d = &VILLAGE_DOORS[i];
 		if (room != d->area || g->cx != r->gx + d->x / 256 || g->cy != r->gy + d->y / 256) continue;
 		float x = fmaxf(24, fminf(232, (float)(d->x % 256)));
-		float y = fmaxf(24, fminf(175, (float)(d->y % 256 - 8)));
+		float y = fmaxf(24, fminf(175, (float)(d->y % 256 - DUN_Y_SHIFT)));
 		int tx = (int)x / TILE, ty = (int)(y + 25) / TILE;
 		if (ty >= ROWS - 1) ty = ROWS - 2;
 		clear_around(g, tx, ty, 1);
@@ -2239,7 +2252,7 @@ static void torch_light_up(Game *g, int tx, int ty)
    of a torch. In a lit room it burns; in a dark one it does with a chance of 0.75, at most three to a screen; No lights leaves every one dead. */
 static void wall_lights(const Game *g, int cx, int cy, const uint8_t tiles[ROWS][COLS], uint8_t out[4])
 {
-	static const float CX[4] = { 128, 248, 128, 8 }, CY[4] = { 8, 112, 216, 112 };
+	static const float CX[4] = { 128, 248, 128, 8 }, CY[4] = { 8, 128, 248, 128 };
 	memset(out, 0, 4);
 	if (g->level < 1 || g->tent || g->dun.map[cy][cx] < 0) return;
 	DunSide sides[4];
@@ -2304,7 +2317,7 @@ static void door_lights(const Game *g, LightSet *s)
 /* The torches and wall fixtures of one cell. `torch` gives each torch's state; `fl` the flicker the lit ones share out. */
 static void fixed_lights(const Game *g, const uint8_t tiles[ROWS][COLS], const uint8_t torch[ROWS][COLS], const uint8_t wl[4], LightSet *s)
 {
-	static const float WX[4] = { 128, 264, 128, -8 }, WY[4] = { -8, 112, 232, 112 };
+	static const float WX[4] = { 128, 264, 128, -8 }, WY[4] = { -8, 128, 264, 128 };
 	for (int y = 0; y < ROWS; y++)
 		for (int x = 0; x < COLS; x++) {
 			if (tiles[y][x] != 6 || !torch[y][x]) continue;
@@ -3543,6 +3556,14 @@ static void build_cell(Game *g)
 		roster->placement_rng = cs;
 	}
 	if (key_room) choose_key_carrier(g, room_data, &shapes, n);
+	/* SpawnSpecialObjs allows a bonus treasure alongside a key chest only
+	   when the room has a separate section. Template candidates are not
+	   additional chests: leaving them solid can seal the stair approach. */
+	if (key_room && !room_data->section && g->key_x >= 0 &&
+	    (g->tiles[g->key_y][g->key_x] == TILE_KEY_CHEST ||
+	     g->tiles[g->key_y][g->key_x] == TILE_KEY_CHEST_OPEN))
+		for (int y=0;y<ROWS;y++) for (int x=0;x<COLS;x++)
+			if (g->tiles[y][x] == 7) g->tiles[y][x]=0;
 	clear_door_pots(g);
 	/* Wall enemies and source-template hazards cost no ordinary pack points. */
 	if (points >= 0 && !(arena || special || g->tent || (g->cx == sx && g->cy == sy))) {
@@ -3835,10 +3856,12 @@ static void enter_tent(Game *g)
 	plan_room_models(g);
 	dungeon_start(&g->dun, &g->cx, &g->cy, &px, &py);
 	g->p.x = (float)px; g->p.y = (float)py;
+	if(g->p.y<TENT_Y*TILE+TILE)g->p.y=TENT_Y*TILE+TILE;
 	g->p.kx = g->p.ky = 0;
 	g->p.bounce = g->p.hurt = 0;
 	g->warp_lock = true;
 	build_cell(g);
+	unstick(g);
 }
 
 bool game_start_tent(Game *g)
@@ -4295,7 +4318,7 @@ static void change_cell(Game *g, int side)
 	Player *p = &g->p;
 	if (g->outside) {
 		g->room += side == SIDE_TOP ? -1 : 1;
-		p->y = side == SIDE_TOP ? ROOM_H - 12 : 12;
+		p->y = side == SIDE_TOP ? OUTSIDE_VIEW_H - 12 : 12;
 		build_outside(g);
 		unstick(g);
 		return;
@@ -4341,7 +4364,7 @@ static bool village_door_action(Game *g)
 		const VillageDoor *d = &VILLAGE_DOORS[i];
 		const DunRoom *outside = &g->dun.rooms[d->area];
 		int cell_x = outside->gx + d->x / 256, cell_y = outside->gy + d->y / 256;
-		float x = fmaxf(24, fminf(232, (float)(d->x % 256))), y = fmaxf(24, fminf(175, (float)(d->y % 256 - 8)));
+		float x = fmaxf(24, fminf(232, (float)(d->x % 256))), y = fmaxf(24, fminf(175, (float)(d->y % 256 - DUN_Y_SHIFT)));
 		const int inside_id = g->dun.map[d->dest_y][d->dest_x];
 		if (inside_id < 0 || inside_id >= g->dun.nrooms) continue;
 		const DunRoom *inside = &g->dun.rooms[inside_id];
@@ -4580,7 +4603,7 @@ static bool village_npc_action(Game *g)
 	for (unsigned i = 0; i < VILLAGE_NPC_COUNT; i++) {
 		const VillageNpc *n = &VILLAGE_NPCS[i]; if (n->model != model) continue;
 		float nx, ny; int dir; bool walking; game_village_npc_pose(g, (int)i, &nx, &ny, &dir, &walking);
-		float x = nx + 8 - (g->cx - r->gx) * 256, y = ny + 8 - (g->cy - r->gy) * 256 - 8;
+		float x = nx + 8 - (g->cx - r->gx) * 256, y = ny + 8 - (g->cy - r->gy) * 256 - DUN_Y_SHIFT;
 		if (fabsf(g->p.x - x) <= 22 && fabsf(g->p.y - y) <= 22 && n->count > 0 && i < sizeof g->village_dialogue) {
 			if (n->model == 9 && n->x == 192 && n->y == 338) {
 				if (g->p.quest.items & VQ_LETTER) {
@@ -4819,7 +4842,7 @@ static void begin_scroll(Game *g, int side, bool open)
 	t->side = side;
 	t->t = 0;
 	t->dur = (h ? 64 : 60) / (open ? 2 : 1);
-	t->dist = h ? (float)ROOM_W : (float)ROOM_H;
+	t->dist = h ? (float)ROOM_W : (float)(g->outside ? OUTSIDE_VIEW_H : ROOM_H);
 	t->speed = open ? (h ? 0.8f : 1.4f) : side == SIDE_TOP ? 1.32f : 1.25f;
 	t->sx = sx;
 	t->sy = sy;
@@ -4851,10 +4874,12 @@ static bool close_arrival_shutter(Game *g)
 static bool outside_lane(const Game *g, int side)
 {
 	const int here = g->room, there = side == SIDE_TOP ? here - 1 : here + 1;
-	if ((side != SIDE_TOP && side != SIDE_BOTTOM) || there < 0 || there >= OUTSIDE_CELLS || !past_edge(&g->p, side, true)) return false;
+	Player edge_player=g->p;
+	if(side==SIDE_BOTTOM)edge_player.y+=ROOM_H-OUTSIDE_VIEW_H;
+	if ((side != SIDE_TOP && side != SIDE_BOTTOM) || there < 0 || there >= OUTSIDE_CELLS || !past_edge(&edge_player, side, true)) return false;
 	const float l = g->p.x + WL, r = g->p.x + WR;
-	const Box strip_here = { .l = l, .t = side == SIDE_TOP ? 0 : ROOM_H - TILE, .r = r, .b = side == SIDE_TOP ? TILE : ROOM_H };
-	const Box strip_there = { .l = l, .t = side == SIDE_TOP ? ROOM_H - TILE : 0, .r = r, .b = side == SIDE_TOP ? ROOM_H : TILE };
+	const Box strip_here = { .l = l, .t = side == SIDE_TOP ? 0 : OUTSIDE_VIEW_H - TILE, .r = r, .b = side == SIDE_TOP ? TILE : OUTSIDE_VIEW_H };
+	const Box strip_there = { .l = l, .t = side == SIDE_TOP ? OUTSIDE_VIEW_H - TILE : 0, .r = r, .b = side == SIDE_TOP ? OUTSIDE_VIEW_H : TILE };
 	return !outside_hit(g, here, &strip_here) && !outside_hit(g, there, &strip_there);
 }
 
@@ -4873,6 +4898,30 @@ static bool start_scroll(Game *g, float vx, float vy)
 			return true;
 		}
 		const bool open = dungeon_same_room(&g->dun, g->cx, g->cy, side);
+		if(open){
+			/* A grid boundary inside one source room is not a doorway.
+			   Rebase coordinates without pausing input or moving Link. */
+			const float feet=p->y+LINK_ORIGIN_Y;
+			const bool crossing=side==SIDE_LEFT?p->x<8:side==SIDE_RIGHT?p->x>ROOM_W-8:
+			    side==SIDE_TOP?feet<8:feet>ROOM_H-8;
+			if(!crossing || !lane_at(g,side,horizontal(side)?p->y:p->x))continue;
+			const Player keep=*p;
+			const int carry_bomb=g->carry_bomb,carry_shot=g->carry_shot,carry_chicken=g->carry_chicken;
+			const Bomb held_bomb=carry_bomb?g->bombs[carry_bomb-1]:(Bomb){0};
+			const Shot held_shot=carry_shot?g->shots[carry_shot-1]:(Shot){0};
+			const Enemy held_chicken=carry_chicken?g->enemies[carry_chicken-1]:(Enemy){0};
+			const int cx=g->cx,cy=g->cy;
+			change_cell(g,side);
+			if(g->cx==cx && g->cy==cy)continue;
+			*p=keep;p->x-=SDX[side]*ROOM_W;p->y-=SDY[side]*ROOM_H;
+			if(carry_bomb){g->bombs[0]=held_bomb;g->bombs[0].x-=SDX[side]*ROOM_W;g->bombs[0].y-=SDY[side]*ROOM_H;g->carry_bomb=1;}
+			if(carry_shot){g->shots[0]=held_shot;g->shots[0].x-=SDX[side]*ROOM_W;g->shots[0].y-=SDY[side]*ROOM_H;g->carry_shot=1;}
+			if(carry_chicken)for(int j=0;j<MAX_ENEMIES;j++)if(!g->enemies[j].alive){
+				g->enemies[j]=held_chicken;g->enemies[j].x-=SDX[side]*ROOM_W;g->enemies[j].y-=SDY[side]*ROOM_H;g->carry_chicken=j+1;break;
+			}
+			g->auto_t=0;g->trans.active=false;
+			return true;
+		}
 		bool at_threshold = past_edge(p, side, open);
 		if (!at_threshold) {
 			if (open) continue;
@@ -5080,6 +5129,10 @@ static void change_room(Game *g, int dx, int dy)
 		return;
 	}
 	if (g->level > 0) {
+		/* Internal boundaries are handled by the continuous rebase, even
+		   while Link's centre is still just outside the receiving cell. */
+		const int side=dy<0?SIDE_TOP:dy>0?SIDE_BOTTOM:dx<0?SIDE_LEFT:SIDE_RIGHT;
+		if(dungeon_same_room(&g->dun,g->cx,g->cy,side))return;
 		change_cell(g, dy < 0 ? SIDE_TOP : dy > 0 ? SIDE_BOTTOM : dx < 0 ? SIDE_LEFT : SIDE_RIGHT);
 		return;
 	}
@@ -5892,7 +5945,7 @@ bool game_ground_reward_valid(GroundReward drop)
 {
 	const Reward r = drop.item;
 	if (!r.amount) return !r.cls && !r.variant && !drop.cell && !drop.lower && !drop.x && !drop.y;
-	if (drop.y >= ROOM_H || drop.cell >= CELLS || drop.lower > 1) return false;
+	if (drop.cell >= CELLS || drop.lower > 1) return false;
 	switch (r.cls) {
 	case 1: return !r.variant && r.amount >= 15 && r.amount <= 40;
 	case 5: return !r.variant && r.amount >= 3 && r.amount <= 8;

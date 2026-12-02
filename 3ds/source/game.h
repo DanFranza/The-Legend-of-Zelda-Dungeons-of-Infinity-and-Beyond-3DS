@@ -18,7 +18,10 @@
 #include "keepers.h"
 
 #define ROOM_W 256
-#define ROOM_H 224
+#define ROOM_H 256
+#define VIEW_W 256
+#define VIEW_H 224
+#define OUTSIDE_VIEW_H 224
 #define FINAL_GATE_FIRST_ATTACK 640
 #define FINAL_GATE_FLIGHT 42
 #define FINAL_GATE_ATTACK_GAP 102

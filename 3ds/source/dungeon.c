@@ -212,6 +212,7 @@ static void place_boss(Dungeon *d, int level, int start_dir)
 		if (!stairs || (door->side == exit_side && stairs->side != exit_side)) stairs = door;
 	}
 	if (!stairs) return;
+	d->boss_adjacent = d->exit_room;
 	gate->status = DOOR_OPEN;
 	for (int k = 0; k < arena->ndoors; k++) {
 		DunDoor *door = &arena->doors[k];
@@ -233,7 +234,7 @@ bool dungeon_build(Dungeon *d, int level, int cls, int template_index, int trans
 	d->cls = (uint8_t)cls;
 	d->transform = (uint8_t)transform;
 	d->template_index = template_index;
-	d->entrance = d->exit_room = d->boss_room = -1;
+	d->entrance = d->exit_room = d->boss_room = d->boss_adjacent = -1;
 	d->entrance_side = -1;
 
 	const uint8_t *p = g_data + g_offsets[cls][template_index];
@@ -615,7 +616,7 @@ void dungeon_start(const Dungeon *d, int *cx, int *cy, int *px, int *py)
 		int pos = along_edge(door);
 		switch (door->side) {
 		case SIDE_TOP: *px = pos; *py = 40; break;
-		case SIDE_BOTTOM: *px = pos; *py = 224 - 40; break;
+		case SIDE_BOTTOM: *px = pos; *py = DUN_SCREEN_H - 40; break;
 		case SIDE_LEFT: *px = 40; *py = pos; break;
 		default: *px = DUN_CELL - 40; *py = pos; break;
 		}

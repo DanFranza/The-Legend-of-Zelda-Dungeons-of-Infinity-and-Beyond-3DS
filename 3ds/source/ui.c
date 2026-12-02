@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x53494F44u /* "DOIS" */
-#define SETTINGS_BASE 8 /* magic, the volumes, the screen effect and a spare byte */
+#define SETTINGS_BASE 8 /* magic, the volumes, the screen effect and display mode */
 #define SETTINGS_OLD 5 /* the controls before Map, Strafe and HUD: one byte each, in the order sword, action, item, cycle, inventory */
 #define SETTINGS_SIZE (SETTINGS_BASE + 2 * CV_COUNT) /* then one 16-bit button mask for each control, low byte first */
 
@@ -216,9 +216,10 @@ static UiAction title(Ui *u, uint32_t pressed)
 
 static UiAction front(Ui *u, uint32_t pressed)
 {
-	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys };
+	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen };
 	const FrontAction a = front_step(&u->front, &u->users, &st, pressed, u->held);
 	u->sfx_vol = st.sfx; u->music_vol = st.music; u->crt = st.crt; u->keys = st.keys;
+	u->widescreen = st.widescreen;
 	switch (a) {
 	case FRONT_START: u->slot = u->front.slot; u->screen = SCR_PLAY; return ACT_NEW_GAME;
 	case FRONT_CONTINUE: u->slot = u->front.slot; u->screen = SCR_PLAY; return ACT_CONTINUE;
@@ -277,9 +278,10 @@ static UiAction options(Ui *u, uint32_t pressed)
 	if (pressed & UI_UP) move(u, OPT_COUNT, -1);
 	if (pressed & UI_DOWN) move(u, OPT_COUNT, 1);
 	int delta = (pressed & UI_RIGHT) ? 1 : (pressed & UI_LEFT) ? -1 : 0;
-	if (u->cursor == OPT_CRT) {
+	if (u->cursor == OPT_CRT || u->cursor == OPT_DISPLAY) {
 		if (!delta && !(pressed & UI_OK)) return ACT_NONE;
-		u->crt = !u->crt;
+		bool *enabled = u->cursor == OPT_CRT ? &u->crt : &u->widescreen;
+		*enabled = !*enabled;
 		return ACT_VOLUME;
 	}
 	if (u->cursor == OPT_BACK || !delta) return ACT_NONE;
@@ -575,7 +577,7 @@ UiAction ui_step(Ui *u, Game *g, uint32_t pressed)
 
 bool ui_settings_load(Ui *u, const char *path)
 {
-	uint8_t raw[SETTINGS_SIZE + 1];
+	uint8_t raw[SETTINGS_SIZE + 1] = {0};
 	FILE *f = fopen(path, "rb");
 	if (!f) return false;
 	size_t n = fread(raw, 1, sizeof raw, f);
@@ -583,7 +585,7 @@ bool ui_settings_load(Ui *u, const char *path)
 	uint32_t magic;
 	memcpy(&magic, raw, 4);
 	/* A file of 8 bytes is from before the controls could be remapped: it keeps the default buttons. */
-	if ((n != SETTINGS_BASE && n != SETTINGS_BASE + SETTINGS_OLD && n != SETTINGS_SIZE) || magic != SETTINGS_MAGIC || raw[4] > VOLUME_MAX || raw[5] > VOLUME_MAX || raw[6] > 2) return false;
+	if ((n != SETTINGS_BASE && n != SETTINGS_BASE + SETTINGS_OLD && n != SETTINGS_SIZE) || magic != SETTINGS_MAGIC || raw[4] > VOLUME_MAX || raw[5] > VOLUME_MAX || raw[6] > 2 || raw[7] > 1) return false;
 	Bindings keys;
 	controls_defaults(&keys);
 	if (n == SETTINGS_BASE + SETTINGS_OLD) {
@@ -594,6 +596,7 @@ bool ui_settings_load(Ui *u, const char *path)
 	}
 	u->sfx_vol = raw[4]; u->music_vol = raw[5];
 	u->crt = raw[6] != 1; /* 0 is a file from before the overlay existed: default on */
+	u->widescreen = raw[7] != 0;
 	u->keys = keys;
 	return true;
 }
@@ -604,6 +607,7 @@ bool ui_settings_save(const Ui *u, const char *path)
 	uint32_t magic = SETTINGS_MAGIC;
 	memcpy(raw, &magic, 4);
 	raw[4] = (uint8_t)u->sfx_vol; raw[5] = (uint8_t)u->music_vol; raw[6] = u->crt ? 2 : 1;
+	raw[7] = u->widescreen ? 1 : 0;
 	for (int v = 0; v < CV_COUNT; v++) {
 		raw[SETTINGS_BASE + 2 * v] = (uint8_t)(u->keys.mask[v] & 0xFF);
 		raw[SETTINGS_BASE + 2 * v + 1] = (uint8_t)(u->keys.mask[v] >> 8);

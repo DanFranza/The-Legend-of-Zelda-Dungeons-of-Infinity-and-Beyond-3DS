@@ -4,6 +4,15 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v51 — Natural 16:9 and continuous camera.** Sprites retain their proportions.
+Large rooms reveal more terrain and follow Link continuously with the recovered
+GameMaker room bounds and vertical bias. Full 256-pixel room geometry replaces
+the old 224-pixel storage projection. Includes the Castle Prison model fixes
+from v50. Game saves now use format 38 and require a new run. All 53 automated
+tests passed; the mine bridge camera was exercised in both directions in
+Azahar. See [the v51 report](docs/FIDELITY-V51.md), including remaining limits.
+The complete build keeps its name: [doi3ds.3dsx](doi3ds.3dsx).
+
 **v49 — Dungeon traversal.** Fix disconnected pit routes, offset doorway approaches, floor-specific walls and railings, stair travel and progression-object placement. Kinstone sites and their reward chests keep doorways clear and respect their floor. All 50 automated tests passed, including 73,124 dungeon screens, 6,216 stair traversals and 6,145 doorway approaches. Physical-console visual verification remains outstanding. See [the v49 report](docs/FIDELITY-V49.md). The complete build remains [doi3ds.3dsx](doi3ds.3dsx).
 
 **v48 — Castle Prison.** Individual cells now support occupied, open and key-block variants, original bar artwork, prisoner movement and animation, and separate dialogue/save state. Jail selection follows the recovered section, orientation and door-mask rules. The 48 automated tests passed, including a 240-seed prison sweep; Pezo's movement and dialogue were observed in Azahar. Large-room camera behavior, screen seams and exact GameMaker random sequences still differ or remain unverified: this is not complete fidelity. See [the detailed audit](docs/FIDELITY-V48.md).

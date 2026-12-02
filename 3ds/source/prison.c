@@ -75,7 +75,10 @@ void prison_plan(Game *g)
 		int indices[RT_MAX_BLOCKS],n=0,forced_count=0;
 		for(int i=0;i<shapes.nblocks;i++)if(shapes.blocks[i].kind==RT_JAIL_FORCED)indices[n++]=i;
 		forced_count=n;
-		const bool optional=room!=g->dun.exit_room && rnd(&rng)%100<80;
+		/* The source returns before SpawnJail in the room adjoining the
+		   boss arena. Forced jail objects belong to an earlier draw pass. */
+		const bool boss_adjacent=room==g->dun.boss_adjacent;
+		const bool optional=!boss_adjacent && rnd(&rng)%100<80;
 		if(optional){
 			for(int i=0;i<shapes.nblocks;i++)if(RT_IS_JAIL(shapes.blocks[i].kind) && shapes.blocks[i].kind!=RT_JAIL_FORCED)indices[n++]=i;
 			for(int i=n-1;i>forced_count;i--){int k=forced_count+rnd(&rng)%(i-forced_count+1),t=indices[i];indices[i]=indices[k];indices[k]=t;}
@@ -93,7 +96,7 @@ void prison_plan(Game *g)
 			for(int k=0;k<r->ndoors;k++){
 				const DunDoor *door=&r->doors[k];const int side=door->side;
 				if(door->status==DOOR_DISABLED)continue;
-				const int dx=door->x-16,dy=door->y-16-8;
+				const int dx=door->x-16,dy=door->y-16-DUN_Y_SHIFT;
 				const int dw=side%2?24:32,dh=side%2?32:24;
 				if(dx<q.x+q.w && dx+dw>q.x && dy<q.y+q.h && dy+dh>q.y)overlaps=true;
 				if(dy<=q.y && dy+dh>8 && (wide || (dx<q.x+q.w && dx+dw>q.x))){
@@ -117,13 +120,15 @@ void prison_plan(Game *g)
 				type=2;open_replaced_door(g,locked_cx,locked_cy,locked_side,locked_slot);
 			}
 			/* Assign an owner screen without clipping the source rectangle. */
-			const int floor_x=q.x+q.w/2,floor_y=q.y+40;
+			const int floor_x=q.x+q.w/2,floor_y=q.y+32+DUN_Y_SHIFT;
+			/* Dungeon_Draw_Jail checks source (x + width/2, y + 32).
+			   The geometry now retains those full source coordinates. */
 			bool lower=roomtpl_lower_at(g->room_models[room],floor_x,floor_y);
 			if(!lower && !roomtpl_has_kind(g->room_models[room],RT_LOWER_FLOOR)){
 				lower=r->ndoors>0;
 				for(int k=0;k<r->ndoors;k++)if(r->doors[k].status!=DOOR_DISABLED && !r->doors[k].lower)lower=false;
 			}
-			int x=q.x/256,y=(q.y+8)/256;
+			int x=q.x/256,y=(q.y+DUN_Y_SHIFT)/256;
 			if(x<0)x=0;
 			if(x>=r->gw)x=r->gw-1;
 			if(y<0)y=0;
@@ -149,8 +154,9 @@ void prison_enter(Game *g)
 	for(int i=0;i<g->njails;i++){
 		RtRect q;if(!prison_rect(g,i,&q))continue;
 		g->jail_visible[g->njails_visible++]=i;
-		if(q.x+q.w/2>=0 && q.x+q.w/2<ROOM_W && q.y+32>=0 && q.y+32<ROOM_H)
-			g->jails[i].lower=game_floor_at(g,q.x+q.w/2,q.y+32);
+		/* Keep the floor assigned from the complete source room. A local
+		   screen can contain a bridge or repaired landing at this point;
+		   visiting it must not move the entire jail to another floor. */
 	}
 }
 

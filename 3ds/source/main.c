@@ -1,4 +1,5 @@
 #include "orb_pattern.h"
+#include "camera.h"
 #include "village_arcade.h"
 #include <math.h>
 #include <time.h>
@@ -48,9 +49,11 @@
 #define TOP_W 400
 #define TOP_H 240
 #define BASE_OX ((TOP_W - ROOM_W) / 2)
-#define BASE_OY ((TOP_H - ROOM_H) / 2)
-#define OX (BASE_OX + g_shx)
-#define OY (BASE_OY + g_shy)
+#define BASE_OY ((TOP_H - VIEW_H) / 2)
+static float g_camx,g_camy;
+static bool g_preview,g_composing;
+#define OX (BASE_OX + g_camx + g_shx)
+#define OY (BASE_OY + g_camy + g_shy)
 #define WHITE C2D_Color32(255, 255, 255, 255)
 #define GREY C2D_Color32(140, 140, 160, 255)
 #define GOLD C2D_Color32(240, 210, 80, 255)
@@ -1445,12 +1448,13 @@ static void outside_cuts(void)
 /* The black bars around the 256 x 224 playfield: whatever was drawn past it is hidden again. */
 static void crop_playfield(void)
 {
+	if(g_composing)return; /* camera compositing clips the complete viewport */
 	g_shx = g_shy = 0;
 	const u32 black = C2D_Color32(0, 0, 0, 255);
 	rect(-BASE_OX, -BASE_OY, BASE_OX, TOP_H, black);
 	rect(ROOM_W, -BASE_OY, BASE_OX, TOP_H, black);
 	rect(0, -BASE_OY, ROOM_W, BASE_OY, black);
-	rect(0, ROOM_H, ROOM_W, BASE_OY, black);
+	rect(0, VIEW_H, ROOM_W, BASE_OY, black);
 }
 
 static void dark_draw(const Game *g);
@@ -1493,7 +1497,7 @@ static void light_quads(const LightSet *set, float x, float y)
 				c[k] = C2D_Color32((u32)(r * 255 + 0.5f), (u32)(gr * 255 + 0.5f), (u32)(b * 255 + 0.5f), 255);
 				lit |= r < 1 || gr < 1 || b < 1;
 			}
-			if (lit) C2D_DrawRectangle(BASE_OX + x + i * LIGHT_STEP, BASE_OY + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
+			if (lit) C2D_DrawRectangle(BASE_OX + g_camx + x + i * LIGHT_STEP, BASE_OY + g_camy + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
 		}
 }
 
@@ -1525,7 +1529,7 @@ static void wall_fixtures(const uint8_t wl[4])
 	static const int BACK[4] = { SPR_wl_t_back_0, SPR_wl_r_back_0, SPR_wl_b_back_0, SPR_wl_l_back_0 };
 	static const int OFF[4] = { SPR_wl_t_off, SPR_wl_r_off, SPR_wl_b_off, SPR_wl_l_off };
 	static const int FIRE[4] = { SPR_wl_t_torch_0, SPR_wl_r_torch_0, SPR_wl_b_torch_0, SPR_wl_l_torch_0 };
-	static const float PX[4] = { 128, 248, 128, 8 }, PY[4] = { 8, 112, 216, 112 };
+	static const float PX[4] = { 128, 248, 128, 8 }, PY[4] = { 8, 128, 248, 128 };
 	for (int sd = 0; sd < 4; sd++) {
 		if (wl[sd] == WL_NONE) continue;
 		if (wl[sd] == WL_OFF) { sprite(OFF[sd], PX[sd], PY[sd]); continue; }
@@ -1907,7 +1911,6 @@ static void draw_floor_actors(const Game *g, bool lower)
 
 static void draw_world(const Game *g)
 {
-	g_tick++;
 	rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, 255));
 	const Transition *tr = &g->trans;
 	static const int DSX[4] = { 0, 1, 0, -1 }, DSY[4] = { -1, 0, 1, 0 };
@@ -1965,7 +1968,7 @@ static void draw_world(const Game *g)
 			for (unsigned i = 0; i < VILLAGE_FURNITURE_COUNT; i++) {
 				const VillageFurniture *f = &VILLAGE_FURNITURE[i];
 				if (f->template_index != template_index) continue;
-				sprite_xf(SPR_village_object_158_0 + f->sprite, 0, 0, f->x - (g->cx - r->gx) * 256, f->y - (g->cy - r->gy) * 256 - 8, 1, 1, 0);
+				sprite_xf(SPR_village_object_158_0 + f->sprite, 0, 0, f->x - (g->cx - r->gx) * 256, f->y - (g->cy - r->gy) * 256 - DUN_Y_SHIFT, 1, 1, 0);
 			}
 		}
 		if (room >= 0) {
@@ -1991,20 +1994,20 @@ static void draw_world(const Game *g)
 				const VillageNpc *n = &VILLAGE_NPCS[i]; if (n->model != model) continue;
 				float x, y; int dir; bool walking; int walker = game_village_npc_pose(g, (int)i, &x, &y, &dir, &walking);
 				if (n->model == 9 && n->x == 192 && n->y == 338) {
-					x -= (g->cx - r->gx) * 256; y -= (g->cy - r->gy) * 256 + 8;
+					x -= (g->cx - r->gx) * 256; y -= (g->cy - r->gy) * 256 + DUN_Y_SHIFT;
 					const bool delivered = (g->p.quest.completed & VQ_LETTER_DELIVERED) != 0;
 					sprite(SPR_COUNT + 121 + (delivered ? 3 : 0), x + 8, y + 9);
 					if (delivered) sprite(SPR_COUNT + 120, x + 8, y + 26);
 					continue;
 				}
 				int id = walker < 0 ? SPR_village_npc_0 + n->sprite : SPR_village_walk_0_0_0 + walker * 8 + dir * 2 + (walking ? ((int)(g_tick / 8) & 1) : 0);
-				sprite_xf(id, 0, 0, x - (g->cx - r->gx) * 256, y - (g->cy - r->gy) * 256 - 8, 1, 1, 0);
+				sprite_xf(id, 0, 0, x - (g->cx - r->gx) * 256, y - (g->cy - r->gy) * 256 - DUN_Y_SHIFT, 1, 1, 0);
 			}
 		}
 		for (unsigned i = 0; i < VILLAGE_DOOR_COUNT; i++) {
 			const VillageDoor *d = &VILLAGE_DOORS[i]; const DunRoom *r = &g->dun.rooms[d->area];
 			if (room == d->area && g->cx == r->gx + d->x / 256 && g->cy == r->gy + d->y / 256)
-				sprite(SPR_village_door, fmaxf(24, fminf(232, (float)(d->x % 256))), fmaxf(24, fminf(175, (float)(d->y % 256 - 8))));
+				sprite(SPR_village_door, fmaxf(24, fminf(232, (float)(d->x % 256))), fmaxf(24, fminf(175, (float)(d->y % 256 - DUN_Y_SHIFT))));
 		}
 	}
 	draw_special(g);
@@ -2020,7 +2023,7 @@ static void draw_world(const Game *g)
 		draw_tile_chests(g, true, false);
 		draw_merchants_and_chests(g, true);
 		draw_floor_actors(g, true);
-		if (link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
+		if (!g_preview && link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
 		draw_prison(g,true,true);
 		if (tr->active) {
 			const float x = g_shx, y = g_shy;
@@ -2041,7 +2044,7 @@ static void draw_world(const Game *g)
 	draw_floor_actors(g, false);
 	const bool frog_first = g->outside && OUTSIDE_FROG.y <= ly;
 	if (frog_first) frog_draw(g);
-	if (!link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
+	if (!g_preview && !link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
 	draw_prison(g,false,true);
 	if (!g->outside) draw_waterfalls(g->tiles, true);
 	if (g->outside && !frog_first) frog_draw(g);
@@ -2068,6 +2071,8 @@ static void draw_world(const Game *g)
 	if (g->fade > 0) rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, (u32)(255.0f * (g->fade > 1 ? 1 : g->fade))));
 	if (g->stair_arrival) rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, 255 * g->stair_arrival / 24));
 }
+
+#include "camera_render.inc"
 
 /* sHUD_Font, the font of the original's HUD and message box: one 16 x 16 image per ASCII character from the space on. */
 static int hud_text_width(const char *s)
@@ -2159,23 +2164,24 @@ static void dim_top(u32 alpha)
 }
 
 /* A cheap CRT look on the playfield: scanlines, a darkened rim and rounded corners. It is not the CRT-Lottes shader of the original. */
-static void crt_overlay(void)
+static void crt_overlay(float width)
 {
+	const float ox=BASE_OX+(VIEW_W-width)*.5f,oy=BASE_OY;
 	const u32 line = C2D_Color32(0, 0, 0, 70);
-	for (int y = 1; y < ROOM_H; y += 2) C2D_DrawRectSolid(OX, OY + y, 0, ROOM_W, 1, line);
+	for (int y = 1; y < VIEW_H; y += 2) C2D_DrawRectSolid(ox, oy + y, 0, width, 1, line);
 	const u32 dark = C2D_Color32(0, 0, 0, 110), clear = C2D_Color32(0, 0, 0, 0);
 	const float e = 14;
-	C2D_DrawRectangle(OX, OY, 0, ROOM_W, e, dark, dark, clear, clear);
-	C2D_DrawRectangle(OX, OY + ROOM_H - e, 0, ROOM_W, e, clear, clear, dark, dark);
-	C2D_DrawRectangle(OX, OY, 0, e, ROOM_H, dark, clear, dark, clear);
-	C2D_DrawRectangle(OX + ROOM_W - e, OY, 0, e, ROOM_H, clear, dark, clear, dark);
+	C2D_DrawRectangle(ox, oy, 0, width, e, dark, dark, clear, clear);
+	C2D_DrawRectangle(ox, oy + VIEW_H - e, 0, width, e, clear, clear, dark, dark);
+	C2D_DrawRectangle(ox, oy, 0, e, VIEW_H, dark, clear, dark, clear);
+	C2D_DrawRectangle(ox + width - e, oy, 0, e, VIEW_H, clear, dark, clear, dark);
 	const u32 black = C2D_Color32(0, 0, 0, 255);
 	for (int i = 0; i < 4; i++) {
 		float w = 4 - i;
-		C2D_DrawRectSolid(OX, OY + i, 0, w, 1, black);
-		C2D_DrawRectSolid(OX + ROOM_W - w, OY + i, 0, w, 1, black);
-		C2D_DrawRectSolid(OX, OY + ROOM_H - 1 - i, 0, w, 1, black);
-		C2D_DrawRectSolid(OX + ROOM_W - w, OY + ROOM_H - 1 - i, 0, w, 1, black);
+		C2D_DrawRectSolid(ox, oy + i, 0, w, 1, black);
+		C2D_DrawRectSolid(ox + width - w, oy + i, 0, w, 1, black);
+		C2D_DrawRectSolid(ox, oy + VIEW_H - 1 - i, 0, w, 1, black);
+		C2D_DrawRectSolid(ox + width - w, oy + VIEW_H - 1 - i, 0, w, 1, black);
 	}
 }
 
@@ -2749,7 +2755,7 @@ static void front_window(const Ui *u, int menu, float x, bool side)
 	menu_window(x, FV_Y + FRONT_TITLE_Y, (float)w, FRONT_TITLE_H, active);
 	menu_window(x, FV_Y + FRONT_LIST_Y, (float)w, FRONT_LIST_H, active);
 	menu_text(x + w / 2.0f, FV_Y + FRONT_TITLE_Y + 8, 1, front_title(f, &u->users, side), active);
-	const FrontSettings fs = { u->sfx_vol, u->music_vol, u->crt, u->keys };
+	const FrontSettings fs = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen };
 	for (int i = 0; i < front_count(menu); i++) {
 		const float ry = (float)(FV_Y + front_row_y(menu, i));
 		char value[24];
@@ -2809,7 +2815,7 @@ static void front_window(const Ui *u, int menu, float x, bool side)
 		}
 	} else if (menu == FM_SETTINGS) {
 		const FrontSettings st = fs;
-		for (int i = 1; i < 4; i++) {
+		for (int i = 1; i < front_count(FM_SETTINGS); i++) {
 			char v[8];
 			front_setting_value(&st, i, v);
 			menu_text(x + 104, (float)(FV_Y + front_row_y(FM_SETTINGS, i)), 0, v, true);
@@ -2868,7 +2874,7 @@ static void draw_menu(const Ui *u, const Game *g, const char *notice)
 			text(16, 100, 0.5f, GREY, "A name has up to %d letters.", USER_NAME_MAX);
 		} else if (menu == FM_SETTINGS) {
 			text(16, 60, 0.5f, WHITE, "Left/Right: change the value");
-			text(16, 78, 0.5f, GREY, "The volumes and the CRT screen are the port's own.");
+			text(16, 78, 0.5f, GREY, "16:9 shows more of large rooms, with natural proportions.");
 		} else if (menu == FM_CHALLENGES) {
 			text(16, 60, 0.5f, WHITE, "A: open a page   Left/Right on Preset: change it");
 			text(16, 78, 0.5f, GREY, "The level adds up the values of the three pages.");
@@ -2923,15 +2929,17 @@ static void draw_menu(const Ui *u, const Game *g, const char *notice)
 	}
 	case SCR_OPTIONS: {
 		text(60, 20, 0.9f, WHITE, "Options");
-		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "CRT effect", "Back" };
+		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "CRT effect", "Display", "Back" };
 		for (int i = 0; i < OPT_COUNT; i++) {
 			u32 c = i == u->cursor ? GOLD : WHITE;
-			text(40, 60 + i * 34, 0.7f, c, "%s%s", i == u->cursor ? "> " : "  ", names[i]);
+			const int y = 50 + i * 32;
+			text(40, y, 0.7f, c, "%s%s", i == u->cursor ? "> " : "  ", names[i]);
 			if (i == OPT_BACK) continue;
-			if (i == OPT_CRT) { text(60, 60 + i * 34 + 14, 0.5f, u->crt ? GOLD : GREY, "%s (top screen)", u->crt ? "On" : "Off"); continue; }
+			if (i == OPT_CRT) { text(60, y + 14, 0.5f, u->crt ? GOLD : GREY, "%s (top screen)", u->crt ? "On" : "Off"); continue; }
+			if (i == OPT_DISPLAY) { text(60, y + 14, 0.5f, GOLD, "%s", u->widescreen ? "16:9 (natural proportions)" : "Native (square pixels)"); continue; }
 			int v = i == OPT_SFX ? u->sfx_vol : u->music_vol;
 			for (int k = 0; k < VOLUME_MAX; k++)
-				C2D_DrawRectSolid(60 + k * 20, 60 + i * 34 + 22, 0, 16, 6, k < v ? c : C2D_Color32(60, 60, 80, 255));
+				C2D_DrawRectSolid(60 + k * 20, y + 22, 0, 16, 6, k < v ? c : C2D_Color32(60, 60, 80, 255));
 		}
 		text(16, 210, 0.45f, GREY, "Left/Right: change   B: back");
 		break;
@@ -3350,8 +3358,9 @@ static void flush_stats(Ui *u, Game *g)
 int main(void)
 {
 	gfxInitDefault();
-	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
-	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
+	/* Multiple visible source cells, their light grids and the HUD share a frame. */
+	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 4);
+	C2D_Init(C2D_DEFAULT_MAX_OBJECTS * 4);
 	C2D_Prepare();
 	C3D_RenderTarget *top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
 	C3D_RenderTarget *bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
@@ -3387,6 +3396,9 @@ int main(void)
 #endif
 	ui.users = users;
 	ui_settings_load(&ui, SETTINGS_PATH);
+#ifdef DOI_DISPLAY_PROBE
+	ui.widescreen = DOI_DISPLAY_PROBE;
+#endif
 	game_init(&game);
 	weather_reset(&game, false);
 	arcade_init(&ui.arc, (uint32_t)time(NULL));
@@ -3474,6 +3486,13 @@ int main(void)
 	game.p.x=144;game.p.y=130;game.p.lower_floor=true;
 	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
 	ui.screen=SCR_PLAY;last=ui.screen;
+#endif
+#ifdef DOI_CAMERA_PROBE
+	start_new(&game,&ui.users,0);
+	game_start_level(&game,10,123);game.cx=3;game.cy=2;game_rebuild(&game);
+	game.p.x=232;game.p.y=248;game.p.lower_floor=false;
+	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
+	ui.widescreen=true;ui.screen=SCR_PLAY;last=ui.screen;
 #endif
 #ifdef DOI_ARCADE
 	start_new(&game, &ui.users, 0);
@@ -3569,6 +3588,15 @@ int main(void)
 		/* The frame a menu closes, its button press must not reach the game (B would swing the sword). */
 		if (ui.screen == SCR_PLAY && last == SCR_PLAY) {
 			Input in = read_input(&ui.keys);
+#ifdef DOI_CAMERA_PROBE
+			static bool camera_right=true;
+			const float world_x=(game.cx-3)*256+game.p.x;
+			if(world_x>400)camera_right=false;
+			if(world_x<208)camera_right=true;
+			in=(Input){camera_right?IN_RIGHT:IN_LEFT,0};
+			for(int i=0;i<MAX_ENEMIES;i++)game.enemies[i].alive=false;
+			game.p.hurt=999;game.p.hp=game.p.maxhp;
+#endif
 #ifdef DOI_NAV_PROBE
 			static int nav_phase=-1;static bool nav_done,nav_walking;
 			const int phase=game.play_ticks/180;
@@ -3660,6 +3688,7 @@ int main(void)
 		g_death_tick = ui.screen == SCR_PLAY && (!game.reviving || game.death_tick < REVIVE_HEAL) ? game.death_tick : 0;
 		g_death_sprite = drinks_dead_0_0_0_idx + 3 * (game.character * (MAX_TUNIC + 1) + game.p.tunic);
 		if (in_game) sync_character(&game);
+		camera_prepare(&game,&ui);
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		C2D_TextBufClear(g_text);
 		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
@@ -3689,7 +3718,21 @@ int main(void)
 			if (ui.cursor < 20) dim_top(255 - ui.cursor * 255 / 20);
 			else if (ui.cursor > ENDING_HOLD_TICKS) dim_top((ui.cursor - ENDING_HOLD_TICKS) * 255 / ENDING_FADE_TICKS);
 		} else {
-			draw_world(&game);
+			/* Uniform scaling preserves sprite proportions; the camera widens
+			   the field of view. The physical top screen is 5:3. */
+			if (ui.widescreen) {
+				C3D_Mtx view;
+				Mtx_Identity(&view);
+				view.r[0].x = view.r[1].y = 225.0f / VIEW_H;
+				view.r[0].w = TOP_W * .5f * (1 - view.r[0].x);
+				view.r[1].w = TOP_H * .5f * (1 - view.r[1].y);
+				C2D_ViewRestore(&view);
+			}
+			draw_camera_world(&game);
+#ifdef DOI_CAMERA_PROBE
+			C2D_DrawRectSolid(4,4,0,8,8,WHITE);
+			text(2,16,.35f,WHITE,"Camera %.0f %.0f cell%d,%d",scene_camera.view.x,scene_camera.view.y,game.cx,game.cy);
+#endif
 #ifdef DOI_NAV_PROBE
 			text(2,2,.35f,WHITE,"Stairs %.1f %.1f floor%d flight%d",game.p.x,game.p.y+LINK_ORIGIN_Y,game.p.lower_floor,game.stair_dir);
 #endif
@@ -3700,14 +3743,18 @@ int main(void)
 				text(2,12,.35f,WHITE,"Pezo %.1f %d floor%d talk%d",q.x+game.jails[i].walk_x,q.y+8,game.jails[i].lower,prison_can_talk(&game,i));break;
 			}
 #endif
-			if (ui.crt) crt_overlay();
+			if (ui.crt) crt_overlay(scene_camera.view.w);
 			draw_level_name(&game);
 			draw_dialogue(&game.dlg);
+			const float viewport_x=BASE_OX+(VIEW_W-scene_camera.view.w)*.5f;
+			g_camx=game.cx*ROOM_W-scene_camera.view.x+(VIEW_W-scene_camera.view.w)*.5f;
+			g_camy=game.cy*ROOM_H-scene_camera.view.y;
+			if(game.outside || game.level<=0)g_camx=g_camy=0;
 			if (ui.screen == SCR_PLAY && game.death_tick > DEATH_WAIT_TICKS) {
 				const int age = game.death_tick;
 				if (age >= DEATH_RED_TICK && age < DEATH_BLACK_TICK + 29) {
 					const int alpha = age > DEATH_BLACK_TICK ? (age - DEATH_BLACK_TICK) * 255 / 29 : 0;
-					C2D_DrawRectSolid(BASE_OX, BASE_OY, 0, ROOM_W, ROOM_H, C2D_Color32(198, 0, 0, 255));
+					C2D_DrawRectSolid(viewport_x, BASE_OY, 0, scene_camera.view.w, VIEW_H, C2D_Color32(198, 0, 0, 255));
 					draw_link(&game.p, game.p.x, game.p.y + LINK_ORIGIN_Y, 1);
 					if (alpha) dim_top(alpha);
 				} else if (age < DEATH_RED_TICK) dim_top((age - DEATH_WAIT_TICKS) * 255 / 29);
@@ -3742,10 +3789,11 @@ int main(void)
 				}
 				if (t >= REVIVE_WHITE) {
 					const int white = t < REVIVE_HEAL ? t - REVIVE_WHITE : REVIVE_END - t;
-					C2D_DrawRectSolid(BASE_OX, BASE_OY, 0, ROOM_W, ROOM_H,
+					C2D_DrawRectSolid(viewport_x, BASE_OY, 0, scene_camera.view.w, VIEW_H,
 					    C2D_Color32(255, 255, 255, white * 255 / 125));
 				}
 			}
+			g_camx=g_camy=0;
 			if (ui.screen == SCR_MAP) draw_map(&game, &ui);
 			else if (ui.screen != SCR_PLAY) dim_top(90);
 			if (game.win_timer > 0 && FINAL_WIN_TICKS - game.win_timer > 350) {
@@ -3755,7 +3803,18 @@ int main(void)
 			if (game.final_gate_tick) for (int i = 0; i < 3; i++) {
 				const int hit = game.final_gate_tick - FINAL_GATE_FIRST_ATTACK - i * FINAL_GATE_ATTACK_GAP - FINAL_GATE_FLIGHT;
 				if (hit >= 0 && hit < 40)
-					C2D_DrawRectSolid(BASE_OX, BASE_OY, 0, ROOM_W, ROOM_H, C2D_Color32(255, 255, 255, (20 - abs(hit - 20)) * 9));
+					C2D_DrawRectSolid(viewport_x, BASE_OY, 0, scene_camera.view.w, VIEW_H, C2D_Color32(255, 255, 255, (20 - abs(hit - 20)) * 9));
+			}
+			C2D_ViewReset();
+			if (ui.widescreen) {
+				const float bar = (TOP_H - TOP_W * 9.0f / 16) * .5f;
+				C2D_DrawRectSolid(0, 0, 0, TOP_W, bar, C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(0, TOP_H - bar, 0, TOP_W, bar, C2D_Color32(0,0,0,255));
+			} else {
+				C2D_DrawRectSolid(0,0,0,BASE_OX,TOP_H,C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(TOP_W-BASE_OX,0,0,BASE_OX,TOP_H,C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(0,0,0,TOP_W,BASE_OY,C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(0,TOP_H-BASE_OY,0,TOP_W,BASE_OY,C2D_Color32(0,0,0,255));
 			}
 		}
 #endif

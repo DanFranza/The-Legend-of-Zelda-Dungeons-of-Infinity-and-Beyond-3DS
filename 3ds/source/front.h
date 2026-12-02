@@ -37,7 +37,7 @@ typedef enum { FRONT_NONE, FRONT_START, FRONT_CONTINUE, FRONT_QUIT, FRONT_TITLE,
 /* Bits of Front.out: what the caller should write. */
 enum { FRONT_USERS_DIRTY = 1, FRONT_DELETE_SAVE = 2 };
 
-typedef struct { int sfx, music; bool crt; Bindings keys; } FrontSettings;
+typedef struct { int sfx, music; bool crt; Bindings keys; bool widescreen; } FrontSettings;
 
 typedef struct { int pos, end, dir; bool rebound; } FrontAxis;
 

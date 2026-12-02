@@ -11,7 +11,7 @@
 #define LIGHT_MAX 48 /* MaxLights */
 #define LIGHT_STEP 8 /* the multiply pass is evaluated on a grid of this many pixels and interpolated between its corners */
 #define LIGHT_COLS (256 / LIGHT_STEP + 1)
-#define LIGHT_ROWS (224 / LIGHT_STEP + 1)
+#define LIGHT_ROWS (256 / LIGHT_STEP + 1)
 
 typedef struct { float x, y, radius, r, g, b; } Light;
 typedef struct { Light l[LIGHT_MAX]; int n; } LightSet;

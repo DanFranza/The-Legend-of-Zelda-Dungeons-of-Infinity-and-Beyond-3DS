@@ -37,6 +37,12 @@ typedef struct { uint16_t index; int8_t cls, transform, section; bool valid; } R
 typedef struct { uint32_t used[RT_DECK_CLASSES][RT_DECK_MODELS / 32]; } RtDeck;
 
 bool roomtpl_plan(int cls, int gw, int gh, uint32_t seed, int section, uint32_t doors, RtDeck *deck, RtChoice *out);
+enum { RT_NO_BOSS_ADJACENT = 1 };
+/* Preserve the source subclass and the boss-adjacent restrictions (no Holes,
+   no NoBossAdjacent property, identity transform only). -1 accepts any subclass. */
+bool roomtpl_plan_restricted(int cls, int gw, int gh, uint32_t seed, int section, uint32_t doors, int subclass, bool boss_adjacent, RtDeck *deck, RtChoice *out);
+int roomtpl_subclass(RtChoice choice);
+bool roomtpl_no_boss_adjacent(RtChoice choice);
 bool roomtpl_plan_fixed(int cls, int index, int gw, int gh, RtChoice *out);
 bool roomtpl_plan_special(int subclass, uint32_t doors, uint32_t seed, bool native_first, RtDeck *deck, RtChoice *out);
 bool roomtpl_plan_section(int section, bool switch_wall, uint32_t doors, uint32_t seed, RtDeck *deck, RtChoice *out);
@@ -44,7 +50,7 @@ bool roomtpl_shapes(RtChoice choice, int gw, int gh, int cell_x, int cell_y, Roo
 bool roomtpl_has_kind(RtChoice choice, int kind);
 /* Floor at a point in the full transformed source room, before viewport cropping. */
 bool roomtpl_lower_at(RtChoice choice, int x, int y);
-/* All jail candidates, in source order and full-room coordinates (y minus 8). */
+/* All jail candidates, in source order and full-room source coordinates. */
 int roomtpl_prison_sites(RtChoice choice, RtRect *out, int max);
 
 bool roomtpl_load(const char *path);
@@ -54,7 +60,7 @@ int roomtpl_count(int cls);
 
 /* Picks a template of class `cls` covering gw x gh cells (mirrored or transposed like the
    original when it allows), and returns the obstacle and enemy-zone rectangles and props of the cell at
-   (cell_x, cell_y) cells from the room's top-left, in 256 x 224 screen pixels. False when no
+   (cell_x, cell_y) cells from the room's top-left, in 256 x 256 source pixels. False when no
    template fits. The same seed always picks the same template. */
 bool roomtpl_pick_index(int cls, int index, int gw, int gh, int cell_x, int cell_y, RoomShapes *out);
 

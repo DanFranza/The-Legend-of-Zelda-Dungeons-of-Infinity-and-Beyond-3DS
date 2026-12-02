@@ -10,10 +10,11 @@ torches, treasure chests) of the sections. The lower floor, interior stairs and 
 8-pixel shapes. Upper and lower outline rectangles retain their source wall orientation.
 
 Format (little endian), read by source/roomtpl.c:
-  "DOIT" u16 version(4) u8 classCount (10; reader also accepts 4 and 7)
+  "DOIT" u16 version(5) u8 classCount (10; reader also accepts 4 and 7)
   per class:    u16 templateCount
   per template: u8 widthCells u8 heightCells u8 allowedTransformMask(bit n = transform n)
-                u16 blockCount u16 zoneCount u16 propCount, then eight u32 door masks
+                u16 blockCount u16 zoneCount u16 propCount, then eight u32 door masks,
+                u8 sourceSubclass, u8 flags (bit 0: NoBossAdjacent)
   per block:     u16 x y w h, u8 kind (1 water, 2 pit, 3 hole, 4 spikes, 5 carpet, 6 monument, 29 interior wall, 30..60 section barriers, 61..91 section crystals, 94 horizontal bridge, 95 vertical bridge, 98 lower floor, 99..102 stairs by low side, 104 rail, 105 push switch, 106..129 oriented upper/lower wall pieces, 130 altar candidate, 131 gem-room pickup, 144..150 shop counters, 151..155 forced chests, 156..158 mine shops exterior, 159 miner shopkeeper, 160..163 empty/forced/wide jail variants), u8 section/orientation for jails, reserved otherwise
   per zone:      u16 x y w h   (template pixels, top-left origin)
   per prop:       u16 x y u8 kind(0 pot, 1 torch, 2 chest) u8 0 u16 0   (top-left of a 16 x 16 tile)
@@ -47,16 +48,16 @@ def prop(o, kind):
 
 
 def pack(classes):
-    out = bytearray(b'DOIT' + struct.pack('<HB', 4, CLASSES))
+    out = bytearray(b'DOIT' + struct.pack('<HB', 5, CLASSES))
     kept = 0
     mine_destinations = {
         t['id']: next(p['value'] for p in t['properties'] if p['name'] == 'House_MapGridX')
         for t in classes[5][1]
     } if len(classes) > 5 and len(classes[5]) > 1 else {}
     for ci in range(CLASSES):
-        templates = [t for sub in (classes[ci] if ci < len(classes) else []) for t in sub]
+        templates = [(si, t) for si, sub in enumerate(classes[ci] if ci < len(classes) else []) for t in sub]
         out += struct.pack('<H', len(templates))
-        for t in templates:
+        for subclass, t in templates:
             w, h = round(t['width'] / 256), round(t['height'] / 256)
             if not (1 <= w <= 4 and 1 <= h <= 4):
                 raise ValueError(f'unexpected template size {t["width"]}x{t["height"]}')
@@ -205,6 +206,8 @@ def pack(classes):
                 raise ValueError('too many shapes')
             out += struct.pack('<3B3H', w, h, mask, len(blocks), len(zones), len(props))
             out += struct.pack('<8I', *(int(x) for x in (t.get('DoorCode') or [0] * 8)))
+            flags = int(any(p.get('name') == 'NoBossAdjacent' for p in t.get('properties', [])))
+            out += struct.pack('<2B', subclass, flags)
             out += b''.join(blocks) + b''.join(zones) + b''.join(props)
             kept += 1
     return bytes(out), kept

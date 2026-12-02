@@ -8,8 +8,8 @@
 #define DUN_MAX_ROOMS 64
 #define DUN_MAX_DOORS 16
 #define DUN_CELL 256
-#define DUN_SCREEN_H 224
-#define DUN_Y_SHIFT 8
+#define DUN_SCREEN_H 256
+#define DUN_Y_SHIFT 0
 #define DUN_DOOR_HALF 8
 #define DUN_LEVELS 13
 
@@ -44,6 +44,7 @@ typedef struct {
 	int entrance, exit_room;
 	int8_t entrance_side;
 	int boss_room; /* room index of the boss arena, -1 when the level has none */
+	int boss_adjacent; /* the original exit room, before its gate becomes the boss entrance */
 } Dungeon;
 
 bool dungeon_load(const char *path);

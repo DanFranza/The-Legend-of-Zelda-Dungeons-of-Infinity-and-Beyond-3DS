@@ -7,7 +7,7 @@
 #include <string.h>
 
 #define MAGIC 0x56534F44u /* "DOSV" */
-#define VERSION 36
+#define VERSION 38
 #define FLAG_SWORDLESS (1u << 16)
 #define FLAG_SWORD_LEFT (1u << 17)
 #define FLAG_MAP 1u
@@ -83,7 +83,7 @@ static bool backup_old_save(const char *path)
 	uint32_t magic = 0, version = 0;
 	if (n >= 8) { memcpy(&magic, raw, 4); memcpy(&version, raw + 4, 4); }
 	if (magic != MAGIC || version >= VERSION) return true;
-	const char *suffix = "pre-v36";
+	const char *suffix = "pre-v38";
 	if (snprintf(backup, sizeof backup, "%s.%s.bak", path, suffix) >= (int)sizeof backup ||
 	    snprintf(tmp, sizeof tmp, "%s.%s.tmp", path, suffix) >= (int)sizeof tmp) return false;
 	FILE *present = fopen(backup, "rb"); if (present) { fclose(present); return true; }
@@ -257,10 +257,10 @@ bool save_read(Game *g, const char *path)
 		    (roster->count < 32 && (roster->defeated >> roster->count)) ||
 		    (roster->initialized && (r.level < 1 || (r.flags & FLAG_TENT)))) return false;
 		const int wall = roster->wall.type_floor & 127;
-		if (roster->wall.rng && (wall < EN_CANNON || wall > EN_BEAMOS || roster->wall.y >= ROOM_H)) return false;
+		if (roster->wall.rng && (wall < EN_CANNON || wall > EN_BEAMOS)) return false;
 		if (roster->wall_defeated && !roster->wall.rng) return false;
 		for (int j = 0; j < roster->count; j++)
-			if ((roster->start[j].type_floor & 127) >= EN_COUNT || roster->start[j].y >= ROOM_H) return false;
+			if ((roster->start[j].type_floor & 127) >= EN_COUNT) return false;
 	}
 	if (r.keeper_justin_used > 1 || r.keeper_round[0] || !keepers_valid(&r.keeper_trace)) return false;
 	for (int i = 0; i < CELLS; i++) for (int j = 0; j < MAX_SHOP_SITES; j++)
