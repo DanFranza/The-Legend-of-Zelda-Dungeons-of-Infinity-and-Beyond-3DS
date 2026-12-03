@@ -111,7 +111,6 @@ static void draw_camera_world(const Game *g)
 			int clip[4];
 			if(!camera_scissor(BASE_OX+g_camx-fabsf(edge_shift),BASE_OY+g_camy,ROOM_W+2*fabsf(edge_shift),ROOM_H,c.scale,clip))continue;
 			g_cell_clip=true;g_clip_x=BASE_OX+g_camx;g_clip_y=BASE_OY+g_camy;g_clip_scale=c.scale;
-			C2D_Flush();
 			const DunRoom *room=&s->dun.rooms[s->dun.map[s->cy][s->cx]];
 			g_clip_room_x=BASE_OX+g_camx+(room->gx-s->cx)*ROOM_W;
 			g_clip_room_w=room->gw*ROOM_W;
@@ -125,7 +124,7 @@ static void draw_camera_world(const Game *g)
 		}
 	}
 	depth_set(0);g_cell_clip=g_defer_lighting=false;
-	C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
+	C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);g_clip_valid=false;
 	g_camx=g_camy=g_shx=g_shy=0;g_preview=g_composing=false;
 	/* Screen overlays belong to the viewport, never to an individual cell. */
 	if(scene_camera.valid){

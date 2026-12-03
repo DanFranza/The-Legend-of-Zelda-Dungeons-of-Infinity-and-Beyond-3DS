@@ -78,6 +78,10 @@ static bool g_carry_bomb; /* what Link holds overhead is one of Aghanim's bombs,
 static bool g_carry_chicken;
 static int g_throw_orb;
 
+#ifdef DOI_PERF_PROBE
+static unsigned perf_flushes;
+#define C2D_Flush() (perf_flushes++, (C2D_Flush)())
+#endif
 #include "stereo_render.inc"
 
 static void rect(float x, float y, float w, float h, u32 c) { if(draw_visible(OX+x,OY+y,w,h)) C2D_DrawRectSolid(OX + x, OY + y, 0, w, h, c); }
@@ -218,9 +222,9 @@ static void sheet_part(C2D_SpriteSheet sheet, int id, float sx, float sy, float 
 	if (g_part_alpha < 1) {
 		C2D_ImageTint tint;
 		C2D_AlphaImageTint(&tint, g_part_alpha);
-		C2D_DrawImageAt(part, floorf(dx), floorf(dy), 0, &tint, dw / st.width, dh / st.height);
+		C2D_DrawImageAt(part, g_composing?dx:floorf(dx), g_composing?dy:floorf(dy), 0, &tint, dw / st.width, dh / st.height);
 	} else {
-		C2D_DrawImageAt(part, floorf(dx), floorf(dy), 0, NULL, dw / st.width, dh / st.height);
+		C2D_DrawImageAt(part, g_composing?dx:floorf(dx), g_composing?dy:floorf(dy), 0, NULL, dw / st.width, dh / st.height);
 	}
 }
 
@@ -231,7 +235,7 @@ static void sheet_draw(C2D_SpriteSheet sheet, int id, float ox, float oy, float 
 	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet) || alpha <= 0) return;
 	const C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	const float w = img.subtex->width, h = img.subtex->height;
-	const C2D_DrawParams p = { { floorf(x), floorf(y), w * xs, h * ys }, { (xs < 0 ? w - ox : ox) * fabsf(xs), (ys < 0 ? h - oy : oy) * fabsf(ys) }, 0, -deg * 3.14159265f / 180.0f };
+	const C2D_DrawParams p = { { g_composing?x:floorf(x), g_composing?y:floorf(y), w * xs, h * ys }, { (xs < 0 ? w - ox : ox) * fabsf(xs), (ys < 0 ? h - oy : oy) * fabsf(ys) }, 0, -deg * 3.14159265f / 180.0f };
 	const float radius=fabsf(w*xs)+fabsf(h*ys);
 	if(!draw_visible(x-radius,y-radius,2*radius,2*radius))return;
 	if (alpha < 1) {
@@ -599,6 +603,7 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
 		   upper walls where the layers meet, except through its doorways. */
 		const int atlas = ART_OUTLINE_START + (level - 1) * 2;
 		for (int y = 0; y < WALL_ROWS; y++) for (int x = 0; x < WALL_COLS; x++) {
+			if(!draw_visible(OX+x*WALL_STEP-4,OY+y*WALL_STEP,16,8))continue;
 			const float px = x * WALL_STEP + 4, py = y * WALL_STEP + 4;
 			const int up = r->exact_outline && r->outline[0][y][x] &&
 			    !game_outline_gap(r, edges, px, py, false) ? r->outline[0][y][x] : 0;
@@ -617,6 +622,7 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
 	depth_set(stereo_plane(lower,22));
 	const int start = ART_OUTLINE_START + (level - 1) * 2 + lower;
 	for (int y = 0; y < WALL_ROWS; y++) for (int x = 0; x < WALL_COLS; x++) {
+		if(!draw_visible(OX+x*WALL_STEP,OY+y*WALL_STEP,8,8))continue;
 		const int tile = r->outline[lower][y][x];
 		if ((!tile && (lower || !r->exterior[y][x])) || game_outline_gap(r, edges, x * WALL_STEP + 4, y * WALL_STEP + 4, lower)) continue;
 		if (tile) sheet_part(g_dungeon_art, start, (tile - 1) % 12 * 8, (tile - 1) / 12 * 8, 8, 8, OX + x * WALL_STEP, OY + y * WALL_STEP, 8, 8);
@@ -632,6 +638,7 @@ static void draw_upper_cover(int level,const RoomRelief *r,const DunSide edges[4
 	if(!r->split_floor || !g_dungeon_art)return;
 	const int atlas=ART_OUTLINE_START+(level-1)*2;
 	for(int y=0;y<WALL_ROWS;y++)for(int x=0;x<WALL_COLS;x++){
+		if(!draw_visible(OX+x*WALL_STEP,OY+y*WALL_STEP,8,8))continue;
 		const int tile=r->outline[0][y][x];
 		if(r->exact_outline && tile && !game_outline_gap(r,edges,x*8+4,y*8+4,false))
 			sheet_part(g_dungeon_art,atlas,(tile-1)%12*8,(tile-1)/12*8,8,8,OX+x*8,OY+y*8,8,8);
@@ -748,6 +755,9 @@ static void draw_interior_stairs(const RoomRelief *relief, int level)
 /* `torch` is the state of a torch tile: 0 unlit, otherwise burning (see game_torch_state). */
 static void draw_cell(const uint8_t tiles[ROWS][COLS], const DunSide edges[4], int t, int x, int y, int level, int torch, bool switch_on, unsigned lower, unsigned rails, bool outline)
 {
+	/* Include tall pots/fixtures and the maximum stereo offset in this
+	   conservative bound; offscreen cells need no tile or doorway work. */
+	if(!draw_visible(OX+x*TILE-24,OY+y*TILE-32,TILE+48,TILE+64))return;
 	const int L = level > 0 && level <= DUN_LEVELS ? level : 1;
 	const u32 floor_c = C2D_Color32(48, 96, 48, 255), wall_c = C2D_Color32(96, 72, 40, 255), door_c = C2D_Color32(16, 16, 16, 255);
 	const float cx = x * TILE + 8, cy = y * TILE + 8;
@@ -862,7 +872,7 @@ static void draw_cell(const uint8_t tiles[ROWS][COLS], const DunSide edges[4], i
 	}
 }
 
-static void disc(float x, float y, float r, u32 c) { C2D_DrawCircleSolid(OX + x, OY + y, 0, r, c); }
+static void disc(float x, float y, float r, u32 c) { if(draw_visible(OX+x-r,OY+y-r,2*r,2*r)) C2D_DrawCircleSolid(OX + x, OY + y, 0, r, c); }
 static void shadow(float x, float y, float w) { rect(x - w / 2, y - 1, w, 3, C2D_Color32(0, 0, 0, 110)); }
 
 /* A piece that has gone and is still blowing up; (x, y) is the centre of the blast. */
@@ -1274,7 +1284,8 @@ static void draw_link(const Player *p, float lx, float ly, float k)
 				const uint32_t c = colors[(g_death_tick - REVIVE_ORBIT) % 8];
 				C2D_ImageTint tint;
 				C2D_PlainImageTint(&tint, C2D_Color32(c >> 16, c >> 8, c, 255), 0.65f);
-				C2D_DrawImageAt(img, OX + lx - 8 * k, OY + ly - 22 * k, 0, &tint, k, k);
+				if(draw_visible(OX+lx-8*k,OY+ly-22*k,img.subtex->width*k,img.subtex->height*k))
+					C2D_DrawImageAt(img, OX + lx - 8 * k, OY + ly - 22 * k, 0, &tint, k, k);
 				return;
 			}
 			if (sheet_xf(g_drinks, id, 8, 22, lx, ly, k, k, 0)) return;
@@ -1538,22 +1549,35 @@ static void weather_draw(const Game *g)
 /* shd_PixelRender on a dark room: every pixel is multiplied by the light that reaches it. The light is worked out on a grid of
    LIGHT_STEP pixels and the GPU blends it between the corners; `x` and `y` place the cell on the playfield while the camera scrolls.
    The original lets a bright light lift a pixel past its own colour; this multiply can only darken, so the light stops at 1. */
+/* Light colours are independent of the eye. Eight visible cached cells (or
+   the two exterior transition slices) share one packed mesh per frame. */
 static void light_quads(const LightSet *set, float x, float y)
 {
+	static struct { LightSet set; uint32_t colours[LIGHT_ROWS][LIGHT_COLS]; } cache[8];
+	static unsigned tick,count;
 	static float grid[LIGHT_ROWS][LIGHT_COLS][3];
-	light_grid(set, 0, grid);
-	for (int j = 0; j < LIGHT_ROWS - 1; j++)
-		for (int i = 0; i < LIGHT_COLS - 1; i++) {
-			u32 c[4];
-			bool lit = false;
-			for (int k = 0; k < 4; k++) {
-				const float *v = grid[j + (k >> 1)][i + (k & 1)];
-				const float r = fminf(v[0], 1), gr = fminf(v[1], 1), b = fminf(v[2], 1);
-				c[k] = C2D_Color32((u32)(r * 255 + 0.5f), (u32)(gr * 255 + 0.5f), (u32)(b * 255 + 0.5f), 255);
-				lit |= r < 1 || gr < 1 || b < 1;
-			}
-			if (lit && draw_visible(BASE_OX+g_camx+x+i*LIGHT_STEP,BASE_OY+g_camy+y+j*LIGHT_STEP,LIGHT_STEP,LIGHT_STEP)) C2D_DrawRectangle(BASE_OX + g_camx + x + i * LIGHT_STEP, BASE_OY + g_camy + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
+	if(tick!=g_tick){tick=g_tick;count=0;}
+	unsigned slot=0;
+	while(slot<count && (cache[slot].set.n!=set->n || memcmp(cache[slot].set.l,set->l,set->n*sizeof(Light))))slot++;
+	/* At most eight camera cells are assembled. Outside transitions use two.
+	   A bounded fallback remains correct if a future renderer needs more. */
+	if(slot==count){
+		if(count<8)count++;else slot=7;
+		cache[slot].set=*set;
+		light_grid(set,0,grid);
+		for(int j=0;j<LIGHT_ROWS;j++)for(int i=0;i<LIGHT_COLS;i++){
+			const float *v=grid[j][i];
+			cache[slot].colours[j][i]=C2D_Color32((u32)(fminf(v[0],1)*255+.5f),
+			    (u32)(fminf(v[1],1)*255+.5f),(u32)(fminf(v[2],1)*255+.5f),255);
 		}
+	}
+	for(int j=0;j<LIGHT_ROWS-1;j++)for(int i=0;i<LIGHT_COLS-1;i++){
+		const u32 *top=cache[slot].colours[j],*bottom=cache[slot].colours[j+1];
+		if((top[i]&top[i+1]&bottom[i]&bottom[i+1])==0xffffffffu)continue;
+		const float px=BASE_OX+g_camx+x+i*LIGHT_STEP,py=BASE_OY+g_camy+y+j*LIGHT_STEP;
+		if(draw_visible(px,py,LIGHT_STEP,LIGHT_STEP))
+			C2D_DrawRectangle(px,py,0,LIGHT_STEP,LIGHT_STEP,top[i],top[i+1],bottom[i],bottom[i+1]);
+	}
 }
 
 static void dark_draw(const Game *g)
@@ -3427,6 +3451,8 @@ static void flush_stats(Ui *u, Game *g)
 	users_save(&u->users, USERS_PATH);
 }
 
+#include "perf_probe.inc"
+
 /* The fallback uses the system console, independent of GPU allocations. */
 static int startup_error(const char *message)
 {
@@ -3485,7 +3511,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v53.log");
+	memory_probe_begin(DATA_DIR "/memory-v54.log");
 	static Game game;
 	static Ui ui;
 	Users users;
@@ -3617,6 +3643,12 @@ int main(void)
 #endif
 
 	while (aptMainLoop()) {
+#ifdef DOI_PERF_PROBE
+		perf_setup(&game,&ui);
+#endif
+#ifdef DOI_SEAM_PROBE
+		seam_setup(&game,&ui);
+#endif
 		hidScanInput();
 		ui.held = menu_held();
 		uint32_t buttons = menu_buttons(&ui);
@@ -3773,7 +3805,15 @@ int main(void)
 			if (DOI_DIALOGUE == 0 && slow++ % 12) in = (Input){ 0, 0 }; /* one step in 12 draws, to see the intro walk */
 			if (DOI_DIALOGUE != 0 || slow % 12 == 1)
 #endif
+#ifdef DOI_PERF_PROBE
+			in=(Input){0};u64 step_start=svcGetSystemTick();
+#endif
+#ifndef DOI_SEAM_PROBE
 			game_step(&game, &in);
+#endif
+#ifdef DOI_PERF_PROBE
+			perf_step_ms=(svcGetSystemTick()-step_start)*1000.0/SYSCLOCK_ARM11;
+#endif
 			if (ui.slot >= 0 && ui.slot < USER_COUNT && ui.users.u[ui.slot].used &&
 			    ui.users.u[ui.slot].prisoner_fortunes != game.prisoner_fortunes) {
 				ui.users.u[ui.slot].prisoner_fortunes = game.prisoner_fortunes;
@@ -3837,11 +3877,26 @@ int main(void)
 		g_death_tick = ui.screen == SCR_PLAY && (!game.reviving || game.death_tick < REVIVE_HEAL) ? game.death_tick : 0;
 		g_death_sprite = drinks_dead_0_0_0_idx + 3 * (game.character * (MAX_TUNIC + 1) + game.p.tunic);
 		if (in_game) sync_character(&game);
+#ifdef DOI_PERF_PROBE
+		u64 prepare_start=svcGetSystemTick();
+#endif
 		camera_prepare(&game,&ui);
+#ifdef DOI_SEAM_PROBE
+		seam_cells(&game);
+#endif
+#ifdef DOI_PERF_PROBE
+		perf_prepare_ms=(svcGetSystemTick()-prepare_start)*1000.0/SYSCLOCK_ARM11;
+#endif
 		g_stereo_scale = scene_camera.view.scale;
 		g_stereo_strength = osGet3DSliderState();
 #ifdef DOI_STEREO_PROBE
 		g_stereo_strength = 1;
+#endif
+#ifdef DOI_PERF_PROBE
+		g_stereo_strength=perf_stereo;
+#endif
+#ifdef DOI_SEAM_PROBE
+		g_stereo_strength=(seam_frame/480)%2;
 #endif
 		const bool stereo_world = ui.screen != SCR_TITLE && ui.screen != SCR_FRONT && ui.screen != SCR_GAME_OVER &&
 		    ui.screen != SCR_SLOT && ui.screen != SCR_POKER && ui.screen != SCR_CLAW && ui.screen != SCR_ENDING;
@@ -3857,6 +3912,9 @@ int main(void)
 		if (stereo != stereo_active) { gfxSet3D(stereo); stereo_active = stereo; }
 		g_tick++; /* Animation time advances once, irrespective of eye count. */
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+#ifdef DOI_PERF_PROBE
+		u64 draw_start=svcGetSystemTick();perf_flushes=0;
+#endif
 		C2D_TextBufClear(g_text);
 		for (int eye = 0; eye < (stereo ? 2 : 1); eye++) {
 		g_eye = stereo ? (eye ? 1 : -1) : 0; g_parallax = 0;
@@ -4004,7 +4062,13 @@ int main(void)
 		C2D_SceneBegin(bot);
 		if (ui.screen == SCR_PLAY || ui.screen == SCR_MAP) draw_hud(&game, &ui);
 		else draw_menu(&ui, &game, notice);
+#ifdef DOI_PERF_PROBE
+		perf_draw_ms=(svcGetSystemTick()-draw_start)*1000.0/SYSCLOCK_ARM11;
+#endif
 		C3D_FrameEnd(0);
+#ifdef DOI_PERF_PROBE
+		perf_record(&game);
+#endif
 		memory_probe_frame(&game,C3D_GetCmdBufUsage());
 	}
 

@@ -3,7 +3,7 @@
 static float bounded(float v,float lo,float hi)
 {
  if(!isfinite(v))return lo;
- return fmaxf(lo,fminf(hi,v));
+ return v<lo?lo:v>hi?hi:v;
 }
 float stereo_plane(bool lower,float height)
 {

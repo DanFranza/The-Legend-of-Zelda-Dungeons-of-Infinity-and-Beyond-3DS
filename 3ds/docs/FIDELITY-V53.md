@@ -76,7 +76,9 @@ sur une Old 3DS. Le jeu écrit un journal local borné de 256 Kio dans
   sans accès mémoire invalide détecté.
 - Compilation ARM sans avertissement, avec blocage des cadres de pile >8 Kio.
 - Les fichiers du CIA et du 3DSX gardent le nom `doi3ds` et le même identifiant
-  d'application `000400000D013E00` ; la version d'installation du CIA est 53.
+  d'application `000400000D013E00` ; le numéro de diffusion est 53.
+  La relecture binaire lors de v54 a établi que le compteur TMD de ce CIA
+  est 5, distinct du numéro de diffusion.
 
 Le contrôle visuel d'Azahar a montré Link dans le monde extérieur et le château
 avec le nouveau cadrage ; les interfaces conservent leur taille. Les limites

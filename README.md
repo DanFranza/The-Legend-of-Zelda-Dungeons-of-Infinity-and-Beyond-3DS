@@ -4,6 +4,11 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v54 — Rendering performance and moving-camera seams.** Lighting calculations
+are shared between eyes, offscreen geometry is rejected sooner, and redundant
+GPU scissor changes are avoided. World atlas pieces retain the same fractional
+origin as their clipping masks. See [measurements and validation](3ds/docs/FIDELITY-V54.md).
+
 **v53 — In-game 16:9, stereoscopic 3D and Old 3DS stack fix.** The exterior
 and narrow castle rooms fill a 400 × 225 viewport with a uniform zoom and
 vertical camera follow. Large rooms retain the wider field of view. Select

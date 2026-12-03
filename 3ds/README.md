@@ -2,6 +2,10 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v54 reduces rendering cost in populated and large rooms, shares lighting between
+stereo views, and aligns fractional world coordinates at cell boundaries.
+See [the v54 report](docs/FIDELITY-V54.md) for before/after measurements and tests.
+
 v53 fills the in-game 16:9 viewport in the exterior and narrow castle rooms,
 using a uniform zoom and vertical follow. Large rooms keep their broader camera.
 Stereoscopic rendering follows the console slider. The stack-overflow fix for
