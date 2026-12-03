@@ -4,6 +4,14 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v53 — In-game 16:9, stereoscopic 3D and Old 3DS stack fix.** The exterior
+and narrow castle rooms fill a 400 × 225 viewport with a uniform zoom and
+vertical camera follow. Large rooms retain the wider field of view. Select
+**Display: 16:9** before play or in **Pause → Options**; use the console's
+3D slider for depth. The Luma crash in room generation was traced to a 32 KiB
+application-stack overflow and corrected. See [the v53 report](3ds/docs/FIDELITY-V53.md)
+for validation and limits. [CIA for FBI](doi3ds.cia), [3DSX](doi3ds.3dsx).
+
 **v51 — Natural 16:9 and continuous camera.** Sprites retain their proportions.
 Large rooms reveal more terrain and follow Link continuously with the recovered
 GameMaker room bounds and vertical bias. Full 256-pixel room geometry replaces

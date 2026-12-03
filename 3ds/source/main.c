@@ -1,5 +1,6 @@
 #include "orb_pattern.h"
 #include "camera.h"
+#include "stereo.h"
 #include "village_arcade.h"
 #include <math.h>
 #include <time.h>
@@ -20,6 +21,7 @@
 #include "front.h"
 #include "front_sprites.h"
 #include "game.h"
+#include "memory_probe.h"
 #include "prison_data.h"
 #include "hud_font.h"
 #include "link_frames.h"
@@ -34,6 +36,10 @@
 #include "title.h"
 #include "ui.h"
 #include "users.h"
+
+/* Keep a fixed, modest stack budget on both Old and New 3DS. Geometry
+   scratch arrays live outside this stack; this also leaves call-chain margin. */
+u32 __stacksize__ = 64 * 1024;
 
 #define SAVE_DIR "sdmc:/3ds/doi3ds"
 #ifdef DOI_AUTOPLAY
@@ -52,7 +58,7 @@
 #define BASE_OY ((TOP_H - VIEW_H) / 2)
 static float g_camx,g_camy;
 static bool g_preview,g_composing;
-#define OX (BASE_OX + g_camx + g_shx)
+#define OX (BASE_OX + g_camx + g_shx + g_parallax)
 #define OY (BASE_OY + g_camy + g_shy)
 #define WHITE C2D_Color32(255, 255, 255, 255)
 #define GREY C2D_Color32(140, 140, 160, 255)
@@ -72,7 +78,9 @@ static bool g_carry_bomb; /* what Link holds overhead is one of Aghanim's bombs,
 static bool g_carry_chicken;
 static int g_throw_orb;
 
-static void rect(float x, float y, float w, float h, u32 c) { C2D_DrawRectSolid(OX + x, OY + y, 0, w, h, c); }
+#include "stereo_render.inc"
+
+static void rect(float x, float y, float w, float h, u32 c) { if(draw_visible(OX+x,OY+y,w,h)) C2D_DrawRectSolid(OX + x, OY + y, 0, w, h, c); }
 
 /* Draws a sprite centred at (cx, cy) scaled by k; `world` coordinates are room coordinates, otherwise screen ones.
    False when no art is loaded. */
@@ -107,6 +115,7 @@ static bool image(int id, float cx, float cy, float k, bool world)
 	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet)) return false;
 	C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	float x = cx - img.subtex->width * k / 2.0f, y = cy - img.subtex->height * k / 2.0f;
+	if(world && !draw_visible(OX+x,OY+y,img.subtex->width*k,img.subtex->height*k))return true;
 	C2D_DrawImageAt(img, world ? OX + x : x, world ? OY + y : y, 0, NULL, k, k);
 	return true;
 }
@@ -120,7 +129,8 @@ static bool sprite_rot(int id, float cx, float cy, float angle)
 	C2D_Image img = C2D_SpriteSheetGetImage(g_sheet, id);
 	float w = img.subtex->width, h = img.subtex->height;
 	C2D_DrawParams p = { { OX + cx, OY + cy, w, h }, { w / 2, h / 2 }, 0, angle };
-	C2D_DrawImage(img, &p, NULL);
+	const float radius=fabsf(p.pos.w)+fabsf(p.pos.h);
+	if(draw_visible(p.pos.x-radius,p.pos.y-radius,2*radius,2*radius)) C2D_DrawImage(img, &p, NULL);
 	return true;
 }
 
@@ -133,7 +143,8 @@ static bool sheet_xf(C2D_SpriteSheet sheet, int id, float ox, float oy, float wx
 	float w = img.subtex->width, h = img.subtex->height;
 	/* A negative scale flips the texture; citro2d then measures the pivot from the left (top) edge of the drawn quad. */
 	C2D_DrawParams p = { { OX + wx, OY + wy, w * xs, h * ys }, { (xs < 0 ? w - ox : ox) * fabsf(xs), (ys < 0 ? h - oy : oy) * fabsf(ys) }, 0, -deg * 3.14159265f / 180.0f };
-	C2D_DrawImage(img, &p, NULL);
+	const float radius=fabsf(p.pos.w)+fabsf(p.pos.h);
+	if(draw_visible(p.pos.x-radius,p.pos.y-radius,2*radius,2*radius)) C2D_DrawImage(img, &p, NULL);
 	return true;
 }
 
@@ -195,7 +206,7 @@ static float g_part_alpha = 1; /* the opacity sheet_part and nine_slice draw wit
 /* Draws part (sx, sy, sw, sh) of image `id` of `sheet` into the rectangle (dx, dy, dw, dh), on screen. */
 static void sheet_part(C2D_SpriteSheet sheet, int id, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh)
 {
-	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet) || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+	if (!sheet || id < 0 || id >= (int)C2D_SpriteSheetCount(sheet) || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || !draw_visible(dx,dy,dw,dh)) return;
 	C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	Tex3DS_SubTexture st = *img.subtex;
 	float w = img.subtex->width, h = img.subtex->height;
@@ -221,6 +232,8 @@ static void sheet_draw(C2D_SpriteSheet sheet, int id, float ox, float oy, float 
 	const C2D_Image img = C2D_SpriteSheetGetImage(sheet, id);
 	const float w = img.subtex->width, h = img.subtex->height;
 	const C2D_DrawParams p = { { floorf(x), floorf(y), w * xs, h * ys }, { (xs < 0 ? w - ox : ox) * fabsf(xs), (ys < 0 ? h - oy : oy) * fabsf(ys) }, 0, -deg * 3.14159265f / 180.0f };
+	const float radius=fabsf(w*xs)+fabsf(h*ys);
+	if(!draw_visible(x-radius,y-radius,2*radius,2*radius))return;
 	if (alpha < 1) {
 		C2D_ImageTint tint;
 		C2D_AlphaImageTint(&tint, alpha);
@@ -556,6 +569,7 @@ static int relief_ground(const RoomRelief *r, int t, int x, int y)
 
 static void draw_bridges(const RoomRelief *r)
 {
+	depth_set(stereo_plane(false,0));
 	for (int i = 0; i < r->nbridges; i++) {
 		const RtRect *b = &r->bridges[i];
 		if (b->kind == RT_BRIDGE_H) {
@@ -591,6 +605,7 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
 			const int low = !up && r->exact_lower && r->outline[1][y][x] &&
 			    !game_outline_gap(r, edges, px, py, true) ? r->outline[1][y][x] : 0;
 			if (up || low) {
+				depth_set(stereo_plane(!up,22));
 				const int tile = up ? up : low;
 				sheet_part(g_dungeon_art, atlas + !up, (tile - 1) % 12 * 8, (tile - 1) / 12 * 8,
 				    8, 8, OX + x * WALL_STEP, OY + y * WALL_STEP, 8, 8);
@@ -599,6 +614,7 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
 		return;
 	}
 	if (!(lower ? r->exact_lower : r->exact_outline) || !g_dungeon_art) return;
+	depth_set(stereo_plane(lower,22));
 	const int start = ART_OUTLINE_START + (level - 1) * 2 + lower;
 	for (int y = 0; y < WALL_ROWS; y++) for (int x = 0; x < WALL_COLS; x++) {
 		const int tile = r->outline[lower][y][x];
@@ -612,6 +628,7 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
    again between lower actors and upper actors, just like bridge decks. */
 static void draw_upper_cover(int level,const RoomRelief *r,const DunSide edges[4])
 {
+	depth_set(stereo_plane(false,22));
 	if(!r->split_floor || !g_dungeon_art)return;
 	const int atlas=ART_OUTLINE_START+(level-1)*2;
 	for(int y=0;y<WALL_ROWS;y++)for(int x=0;x<WALL_COLS;x++){
@@ -642,6 +659,7 @@ static void draw_room_edges(int level, const DunSide sides[4], const int secrets
 {
 	if (!g_dungeon_art || level < 1 || level > DUN_LEVELS) return;
 	for (int side = 0; side < 4; side++) {
+		depth_set(stereo_plane(false,18));
 		if (level == 1 && secrets[side] >= 0) draw_door_art(level, side, secrets[side], ART_CRACK, r->exact_outline ? game_outline_inset(r, side, secrets[side], false) : 0);
 		for (int k = 0; k < sides[side].n; k++) {
 			const int pos = sides[side].pos[k];
@@ -649,6 +667,7 @@ static void draw_room_edges(int level, const DunSide sides[4], const int secrets
 			const int art = status == DOOR_ENTRANCE ? ART_ENTRANCE : t == 2 ? ART_STAIRS :
 			    t == 8 ? ART_LOCKED : t == 9 ? ART_SWITCH : status == DOOR_REVEALED ? ART_SECRET : ART_OPEN;
 			const bool lower = sides[side].lower[k] != 0;
+			depth_set(stereo_plane(lower,18));
 			const bool source_wall = lower ? r->exact_lower : r->exact_outline;
 			draw_door_art(level, side, pos, art, source_wall ? game_outline_inset(r, side, pos, lower) : 0);
 		}
@@ -664,6 +683,7 @@ static void draw_door_frames(const Game *g)
 		const DunSide *edge = &g->edges[side];
 		const bool lower = edge->lower[k] != 0;
 		if (lower != g->p.lower_floor) continue;
+		depth_set(stereo_plane(lower,18));
 		const int pos = edge->pos[k], tile = edge->tile[k], status = edge->status[k];
 		const int art = status == DOOR_ENTRANCE ? ART_ENTRANCE : tile == 2 ? ART_STAIRS :
 		    tile == 8 ? ART_LOCKED : tile == 9 ? ART_SWITCH : status == DOOR_REVEALED ? ART_SECRET : ART_OPEN;
@@ -715,6 +735,7 @@ static void draw_final_gate(const Game *g, bool old)
 static void draw_interior_stairs(const RoomRelief *relief, int level)
 {
 	if (!g_dungeon_art || level < 1 || level > DUN_LEVELS) return;
+	depth_set((stereo_plane(false,0)+stereo_plane(true,0))*.5f);
 	const int start = ART_RELIEF_START + (level - 1) * ART_RELIEF_PER_LEVEL + 5;
 	for (int i = 0; i < relief->nstairs; i++) {
 		const RtRect *q = &relief->stairs[i];
@@ -731,6 +752,7 @@ static void draw_cell(const uint8_t tiles[ROWS][COLS], const DunSide edges[4], i
 	const u32 floor_c = C2D_Color32(48, 96, 48, 255), wall_c = C2D_Color32(96, 72, 40, 255), door_c = C2D_Color32(16, 16, 16, 255);
 	const float cx = x * TILE + 8, cy = y * TILE + 8;
 	if (t == 1) {
+		depth_set(stereo_plane(lower==15,22));
 		if (outline && g_dungeon_art && (x == 0 || x == COLS - 1 || y == 0 || y == ROWS - 1)) return;
 		int wall = SPR_wall_1 + L - 1;
 		int face = -1;
@@ -753,13 +775,17 @@ static void draw_cell(const uint8_t tiles[ROWS][COLS], const DunSide edges[4], i
 		if (!sprite(wall, cx, cy)) rect(x * TILE, y * TILE, TILE, TILE, wall_c);
 		return;
 	}
+	depth_set(stereo_plane(lower==15,0));
 	const int floor_art = ART_RELIEF_START + (L - 1) * ART_RELIEF_PER_LEVEL;
 	if (!(lower == 15 && sheet_xf(g_dungeon_art, floor_art, 8, 8, cx, cy, 1, 1, 0))) {
 		if (!sprite(SPR_floor_1 + L - 1, cx, cy)) rect(x * TILE, y * TILE, TILE, TILE, floor_c);
 		for (int q = 0; lower && q < 4; q++)
-			if (lower & (1u << q))
+			if (lower & (1u << q)) {
+				depth_set(stereo_plane(true,0));
 				sheet_xf(g_dungeon_art, floor_art + 1 + q, 0, 0, x * TILE + (q & 1) * 8, y * TILE + (q >> 1) * 8, 1, 1, 0);
+			}
 	}
+	depth_set(stereo_plane(lower==15,(t==5 || t==6 || t==TILE_CRYSTAL || t==TILE_RAIL)?16:0));
 	if (t >= TILE_FURNITURE_FIRST && t <= TILE_FURNITURE_LAST) return; /* rendered as complete source objects */
 	switch (t) {
 	case 2: if (!g_dungeon_art || level == 0) rect(x * TILE, y * TILE, TILE, TILE, C2D_Color32(200, 200, 90, 255)); break;
@@ -1089,6 +1115,7 @@ static void draw_keeper(unsigned variant, float x, float y, bool sold_out)
 
 static void draw_tile_chests(const Game *g, bool lower, bool old)
 {
+	depth_set(stereo_plane(lower,18));
 	const uint8_t (*tiles)[COLS] = old ? g->trans.old : g->tiles;
 	for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++) {
 		const int t = tiles[y][x];
@@ -1102,6 +1129,7 @@ static void draw_tile_chests(const Game *g, bool lower, bool old)
 
 static void draw_merchants_and_chests(const Game *g, bool lower)
 {
+	depth_set(stereo_plane(lower,18));
 	if (g->outside || g->level < 1) return;
 	if (g->level == 10) for (int i = 0; i < MINE_STORE_COUNT; i++) {
 		const RtRect *q = &g->mine_store[i];
@@ -1524,7 +1552,7 @@ static void light_quads(const LightSet *set, float x, float y)
 				c[k] = C2D_Color32((u32)(r * 255 + 0.5f), (u32)(gr * 255 + 0.5f), (u32)(b * 255 + 0.5f), 255);
 				lit |= r < 1 || gr < 1 || b < 1;
 			}
-			if (lit) C2D_DrawRectangle(BASE_OX + g_camx + x + i * LIGHT_STEP, BASE_OY + g_camy + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
+			if (lit && draw_visible(BASE_OX+g_camx+x+i*LIGHT_STEP,BASE_OY+g_camy+y+j*LIGHT_STEP,LIGHT_STEP,LIGHT_STEP)) C2D_DrawRectangle(BASE_OX + g_camx + x + i * LIGHT_STEP, BASE_OY + g_camy + y + j * LIGHT_STEP, 0, LIGHT_STEP, LIGHT_STEP, c[0], c[1], c[2], c[3]);
 		}
 }
 
@@ -1569,6 +1597,7 @@ static void wall_fixtures(const uint8_t wl[4])
 /* The original draws the foam on the lower floor and the falling sheet above Link. */
 static void draw_waterfalls(const uint8_t tiles[ROWS][COLS], bool upper)
 {
+	depth_set(stereo_plane(!upper,0));
 	const int frame = (int)((g_tick / 8) % 3);
 	for (int x = 0; x < COLS; x++) for (int y = 0; y < ROWS; y++) {
 		if (tiles[y][x] != TILE_WATERFALL || (y > 0 && tiles[y - 1][x] == TILE_WATERFALL)) continue;
@@ -1584,6 +1613,7 @@ static void draw_waterfalls(const uint8_t tiles[ROWS][COLS], bool upper)
 static const int PRISONER_SPRITES[14] = { drinks_sPrisoner0_0_idx, drinks_sPrisoner1_0_idx, drinks_sPrisoner2_0_idx, drinks_sPrisoner3_0_idx, drinks_sPrisoner4_0_idx, drinks_sPrisoner5_0_idx, drinks_sPrisoner6_0_idx, drinks_sPrisoner7_0_idx, drinks_sPrisoner8_0_idx, drinks_sPrisoner9_0_idx, drinks_sPrisoner10_0_idx, drinks_sPrisoner11_0_idx, drinks_sPrisoner12_0_idx, drinks_sPrisoner13_0_idx };
 static void draw_prison_at(const Game *g, bool lower, bool caps, int cx, int cy)
 {
+	depth_set(stereo_plane(lower,caps?22:18));
 	for(int n=0;n<g->njails;n++){
 		const PrisonJail *j=&g->jails[n];RtRect q;
 		if(j->lower!=lower || !prison_rect_at(g,n,cx,cy,&q))continue;
@@ -1637,6 +1667,7 @@ static void draw_prison(const Game *g, bool lower, bool caps)
 
 static void draw_floor_actors(const Game *g, bool lower)
 {
+	depth_set(stereo_plane(lower,18));
 	draw_prison(g,lower,false);
 	static const int octorok[4] = { SPR_octorok_up_0, SPR_octorok_down_0, SPR_octorok_left_0, SPR_octorok_right_0 };
 	static const int rope[4] = { SPR_rope_up_0, SPR_rope_down_0, SPR_rope_left_0, SPR_rope_right_0 };
@@ -1644,6 +1675,7 @@ static void draw_floor_actors(const Game *g, bool lower)
 		const Enemy *e = &g->enemies[i];
 		if (!e->alive || e->lower != lower || (e->state == ES_SLEEP && e->type != EN_ARMOS && e->type != EN_EYEGORE)) continue;
 		if (e->type == EN_WIZZROBE && (e->state == ES_WAKE || e->state == ES_HIDE) && (e->age & 1)) continue;
+		depth_set(stereo_plane(lower,18+e->z));
 		/* A Zol is drawn mirrored by the way it last looked; its feet stay on the floor while z lifts the sprite. */
 		const int flap = (e->age / 8) & 1;
 		const bool dying = e->state == ES_KNOCK && e->energy <= 0.05f && e->ktime < 0;
@@ -1801,6 +1833,7 @@ static void draw_floor_actors(const Game *g, bool lower)
 			sprite_xf(SPR_enemy_water_0_0 + water * 3 + (g_tick / 8) % 3, 8, 4, e->x, e->y - 3, 1.25f, 1, 0);
 		}
 	}
+	depth_set(stereo_plane(lower,18));
 	if (g->kinstone_timer > 0 && g->kinstone_lower == lower) {
 		const float x = g->kinstone_x * TILE + 8, y = g->kinstone_y * TILE + 8;
 		sprite(SPR_kinstone_fragment_0 + g->kinstone_color, x - g->kinstone_timer * 0.45f, y - 4);
@@ -1830,12 +1863,14 @@ static void draw_floor_actors(const Game *g, bool lower)
 	for (int i = 0; i < MAX_BOMBS; i++) {
 		const Bomb *b = &g->bombs[i];
 		if (!b->alive || b->lower != lower || g->carry_bomb == i + 1) continue;
+		depth_set(stereo_plane(lower,12+b->z));
 		if (b->fuse > 0) {
 			if (!sprite(SPR_bomb_0 + ((b->fuse / 6) & 1), b->x, b->y - b->z)) rect(b->x - 5, b->y - b->z - 5, 10, 10, C2D_Color32(60, 60, 80, 255));
 		} else if (!sprite(SPR_explosion_0 + (20 - b->blast) * 4 / 20, b->x, b->y)) {
 			rect(b->x - 20, b->y - 20, 40, 40, C2D_Color32(255, 200, 80, 200));
 		}
 	}
+	depth_set(stereo_plane(lower,18));
 	if (g->boomerang.alive && g->boomerang.lower == lower && !sprite(SPR_boomerang_0 + ((g->boomerang.travelled / 3) & 3), g->boomerang.x, g->boomerang.y))
 		rect(g->boomerang.x - 4, g->boomerang.y - 4, 8, 8, C2D_Color32(200, 160, 80, 255));
 	static const float dir_angle[4] = { 0, 3.14159265f, -1.57079633f, 1.57079633f };
@@ -1868,6 +1903,7 @@ static void draw_floor_actors(const Game *g, bool lower)
 	for (int i = 0; i < MAX_SHOTS; i++) {
 		const Shot *sh = &g->shots[i];
 		if (!sh->alive || sh->lower != lower) continue;
+		depth_set(stereo_plane(lower,18+sh->z));
 		if (sh->style == 7) continue;
 		if (sh->style == 4 || sh->style == 6) {
 			sprite(sh->style == 6 ? SPR_bomb_1 - (sh->life <= 60 && (sh->life / 5) % 2) : SPR_zirro_bomb, sh->x, sh->y - sh->z);
@@ -1938,6 +1974,7 @@ static void draw_floor_actors(const Game *g, bool lower)
 
 static void draw_world(const Game *g)
 {
+	depth_set(stereo_plane(false,0));
 	rect(0, 0, ROOM_W, ROOM_H, C2D_Color32(0, 0, 0, 255));
 	const Transition *tr = &g->trans;
 	static const int DSX[4] = { 0, 1, 0, -1 }, DSY[4] = { -1, 0, 1, 0 };
@@ -2037,6 +2074,7 @@ static void draw_world(const Game *g)
 				sprite(SPR_village_door, fmaxf(24, fminf(232, (float)(d->x % 256))), fmaxf(24, fminf(175, (float)(d->y % 256 - DUN_Y_SHIFT))));
 		}
 	}
+	depth_set(stereo_plane(game_floor_at(g,ROOM_W/2,ROOM_H/2),18));
 	draw_special(g);
 
 
@@ -2050,6 +2088,7 @@ static void draw_world(const Game *g)
 		draw_tile_chests(g, true, false);
 		draw_merchants_and_chests(g, true);
 		draw_floor_actors(g, true);
+		depth_set(stereo_link_plane(g));
 		if (!g_preview && link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
 		draw_prison(g,true,true);
 		if (tr->active) {
@@ -2071,6 +2110,7 @@ static void draw_world(const Game *g)
 	draw_floor_actors(g, false);
 	const bool frog_first = g->outside && OUTSIDE_FROG.y <= ly;
 	if (frog_first) frog_draw(g);
+	depth_set(stereo_link_plane(g));
 	if (!g_preview && !link_behind_upper && !g->fall_timer && !draw_chest_holder(g, lx, ly)) draw_link(p, lx, ly, 1.0f);
 	draw_prison(g,false,true);
 	if (!g->outside) draw_waterfalls(g->tiles, true);
@@ -2083,14 +2123,18 @@ static void draw_world(const Game *g)
 		for (int i = 0; i < 5; i++) rect(w->x - shadow_w[i] / 2.0f, w->y - 3 + i, (float)shadow_w[i], 1, C2D_Color32(0, 0, 0, 89));
 		fa(FA_wallmaster, wallmaster_frame(w), OX + w->x, OY + wallmaster_draw_y(w));
 	}
+	depth_set(stereo_plane(false,24));
 	if (g->outside) {
 		outside_cuts();
 		outside_over(g->room);
 	}
+	depth_set(0);
 	if (tr->active || g->shake_ticks) crop_playfield(); /* keep the display fixed while the world moves */
 	if (g->outside) weather_draw(g);
-	else dark_draw(g);
-	draw_chest_reveal(g); /* the revealed object is unlit and drawn above the room */
+	else if(!g_defer_lighting)dark_draw(g);
+	depth_set(stereo_link_plane(g));
+	if(!g_defer_lighting)draw_chest_reveal(g); /* the revealed object is unlit and drawn above the room */
+	depth_set(0);
 	if (g->boss.alive && !g_composing) {
 		float w = 120.0f * game_boss_health(g);
 		rect(68, 4, 120, 5, C2D_Color32(40, 0, 0, 220));
@@ -2192,24 +2236,24 @@ static void dim_top(u32 alpha)
 }
 
 /* A cheap CRT look on the playfield: scanlines, a darkened rim and rounded corners. It is not the CRT-Lottes shader of the original. */
-static void crt_overlay(float width)
+static void crt_overlay(float width,float height)
 {
-	const float ox=BASE_OX+(VIEW_W-width)*.5f,oy=BASE_OY;
+	const float ox=(TOP_W-width)*.5f,oy=(TOP_H-height)*.5f;
 	const u32 line = C2D_Color32(0, 0, 0, 70);
-	for (int y = 1; y < VIEW_H; y += 2) C2D_DrawRectSolid(ox, oy + y, 0, width, 1, line);
+	for (int y = 1; y < height; y += 2) C2D_DrawRectSolid(ox, oy + y, 0, width, 1, line);
 	const u32 dark = C2D_Color32(0, 0, 0, 110), clear = C2D_Color32(0, 0, 0, 0);
 	const float e = 14;
 	C2D_DrawRectangle(ox, oy, 0, width, e, dark, dark, clear, clear);
-	C2D_DrawRectangle(ox, oy + VIEW_H - e, 0, width, e, clear, clear, dark, dark);
-	C2D_DrawRectangle(ox, oy, 0, e, VIEW_H, dark, clear, dark, clear);
-	C2D_DrawRectangle(ox + width - e, oy, 0, e, VIEW_H, clear, dark, clear, dark);
+	C2D_DrawRectangle(ox, oy + height - e, 0, width, e, clear, clear, dark, dark);
+	C2D_DrawRectangle(ox, oy, 0, e, height, dark, clear, dark, clear);
+	C2D_DrawRectangle(ox + width - e, oy, 0, e, height, clear, dark, clear, dark);
 	const u32 black = C2D_Color32(0, 0, 0, 255);
 	for (int i = 0; i < 4; i++) {
 		float w = 4 - i;
 		C2D_DrawRectSolid(ox, oy + i, 0, w, 1, black);
 		C2D_DrawRectSolid(ox + width - w, oy + i, 0, w, 1, black);
-		C2D_DrawRectSolid(ox, oy + VIEW_H - 1 - i, 0, w, 1, black);
-		C2D_DrawRectSolid(ox + width - w, oy + VIEW_H - 1 - i, 0, w, 1, black);
+		C2D_DrawRectSolid(ox, oy + height - 1 - i, 0, w, 1, black);
+		C2D_DrawRectSolid(ox + width - w, oy + height - 1 - i, 0, w, 1, black);
 	}
 }
 
@@ -3383,31 +3427,65 @@ static void flush_stats(Ui *u, Game *g)
 	users_save(&u->users, USERS_PATH);
 }
 
+/* The fallback uses the system console, independent of GPU allocations. */
+static int startup_error(const char *message)
+{
+	consoleInit(GFX_BOTTOM, NULL);
+	printf("Dungeons of Infinity\n\n%s\n\nPress START to close.\n", message);
+	while (aptMainLoop()) {
+		hidScanInput(); if (hidKeysDown() & KEY_START) break;
+		gfxFlushBuffers(); gfxSwapBuffers(); gspWaitForVBlank();
+	}
+	gfxExit(); return 1;
+}
+
 int main(void)
 {
 	gfxInitDefault();
 	/* Multiple visible source cells, their light grids and the HUD share a frame. */
-	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 4);
-	C2D_Init(C2D_DEFAULT_MAX_OBJECTS * 4);
+	if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2)) return startup_error("Not enough memory for graphics.");
+	if (!C2D_Init(C2D_DEFAULT_MAX_OBJECTS * 3)) {
+		C3D_Fini(); return startup_error("Not enough memory for drawing.");
+	}
 	C2D_Prepare();
 	C3D_RenderTarget *top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
+	C3D_RenderTarget *right = NULL;
+	bool stereo_active = false, stereo_failed = false;
 	C3D_RenderTarget *bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 	g_text = C2D_TextBufNew(2048);
+	if (!top || !bot || !g_text) {
+		if (g_text) C2D_TextBufDelete(g_text);
+		C2D_Fini(); C3D_Fini();
+		return startup_error("Not enough memory for the screens.");
+	}
 
-	romfsInit();
-	rooms_load("romfs:/rooms.bin");
-	dungeon_load("romfs:/dungeons.bin");
-	roomtpl_load("romfs:/roomtpl.bin");
+	if (R_FAILED(romfsInit()) || !dungeon_load("romfs:/dungeons.bin") || !roomtpl_load("romfs:/roomtpl.bin")) {
+		roomtpl_unload(); dungeon_unload(); romfsExit();
+		C2D_TextBufDelete(g_text); C2D_Fini(); C3D_Fini();
+		return startup_error("Cannot load the dungeon data.");
+	}
+	rooms_load("romfs:/rooms.bin"); /* optional legacy/demo rooms */
 	audio_init();
 	g_sheet = C2D_SpriteSheetLoad("romfs:/gfx/sprites.t3x");
 	g_front = C2D_SpriteSheetLoad("romfs:/gfx/front.t3x");
 	g_outside = C2D_SpriteSheetLoad("romfs:/gfx/outside.t3x");
 	g_drinks = C2D_SpriteSheetLoad("romfs:/gfx/drinks.t3x");
 	g_dungeon_art = C2D_SpriteSheetLoad("romfs:/gfx/dungeon_art.t3x");
+	if (!g_sheet || !g_front || !g_outside || !g_drinks || !g_dungeon_art) {
+		if (g_sheet) C2D_SpriteSheetFree(g_sheet);
+		if (g_front) C2D_SpriteSheetFree(g_front);
+		if (g_outside) C2D_SpriteSheetFree(g_outside);
+		if (g_drinks) C2D_SpriteSheetFree(g_drinks);
+		if (g_dungeon_art) C2D_SpriteSheetFree(g_dungeon_art);
+		audio_exit(); rooms_free(); roomtpl_unload(); dungeon_unload(); romfsExit();
+		C2D_TextBufDelete(g_text); C2D_Fini(); C3D_Fini();
+		return startup_error("Cannot load the game graphics.");
+	}
 
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
+	memory_probe_begin(DATA_DIR "/memory-v53.log");
 	static Game game;
 	static Ui ui;
 	Users users;
@@ -3522,6 +3600,17 @@ int main(void)
 	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
 	ui.widescreen=true;ui.screen=SCR_PLAY;last=ui.screen;
 #endif
+#ifdef DOI_MEMORY_PROBE
+	start_new(&game,&ui.users,0);
+#ifndef DOI_DISPLAY_PLAYBACK
+	game_start_level(&game,1,1);
+#else
+	game.p.x=128;game.p.y=168; /* settled outside intro position for visual checks */
+#endif
+	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
+	ui.screen=SCR_PLAY;last=ui.screen;
+#endif
+
 #ifdef DOI_ARCADE
 	start_new(&game, &ui.users, 0);
 	game.p.rupees = 500; ui.screen = DOI_ARCADE; last = ui.screen;
@@ -3616,6 +3705,37 @@ int main(void)
 		/* The frame a menu closes, its button press must not reach the game (B would swing the sword). */
 		if (ui.screen == SCR_PLAY && last == SCR_PLAY) {
 			Input in = read_input(&ui.keys);
+#ifdef DOI_MEMORY_PROBE
+			/* Exercise source cells and private neighbour builds deterministically. */
+			static unsigned memory_frames;
+			memory_frames++;
+			ui.widescreen=(memory_frames/300)%2==0;
+#ifdef DOI_DISPLAY_PLAYBACK
+			if(memory_frames<1800)ui.widescreen=true;
+#endif
+#ifdef DOI_DISPLAY_PLAYBACK
+			if(memory_frames==600){game_start_level(&game,1,1);game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;}
+#endif
+			if(memory_frames%1800==0){
+				static const int levels[]={1,3,5,10,12};
+				game_start_level(&game,levels[(memory_frames/1800)%5],1);
+				game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
+			}
+			if(!game.outside && game.play_ticks%90==0){
+				static int visit;
+				for(int k=0;k<CELLS;k++){
+					int cell=visit++%CELLS;
+					if(game.dun.map[cell/DUN_GRID][cell%DUN_GRID]<0)continue;
+					game.cx=cell%DUN_GRID;game.cy=cell/DUN_GRID;game_rebuild(&game);break;
+				}
+			}
+			in=(Input){0,0};
+#ifdef DOI_DISPLAY_PLAYBACK
+			if(game.outside)in.down=game.p.y>180?IN_UP:memory_frames%300<150?IN_UP:IN_DOWN;
+#endif
+			for(int i=0;i<MAX_ENEMIES;i++)game.enemies[i].alive=false;
+			game.p.hurt=999;game.p.hp=game.p.maxhp;
+#endif
 #ifdef DOI_CAMERA_PROBE
 			static bool camera_right=true;
 			ui.widescreen=(game.play_ticks/360)%2==0;
@@ -3718,10 +3838,31 @@ int main(void)
 		g_death_sprite = drinks_dead_0_0_0_idx + 3 * (game.character * (MAX_TUNIC + 1) + game.p.tunic);
 		if (in_game) sync_character(&game);
 		camera_prepare(&game,&ui);
+		g_stereo_scale = scene_camera.view.scale;
+		g_stereo_strength = osGet3DSliderState();
+#ifdef DOI_STEREO_PROBE
+		g_stereo_strength = 1;
+#endif
+		const bool stereo_world = ui.screen != SCR_TITLE && ui.screen != SCR_FRONT && ui.screen != SCR_GAME_OVER &&
+		    ui.screen != SCR_SLOT && ui.screen != SCR_POKER && ui.screen != SCR_CLAW && ui.screen != SCR_ENDING;
+		bool stereo = stereo_world && g_stereo_strength > .01f && !stereo_failed;
+		if (stereo && !right) {
+			/* The right image needs only a render target, never another world
+			   cache or atlas. Leave a reserve for music/character changes. */
+			if (linearSpaceFree() < 4*1024*1024 || vramSpaceFree() < 768*1024) stereo_failed = true;
+			else right = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
+			if (!right) stereo_failed = true;
+			stereo = !stereo_failed;
+		}
+		if (stereo != stereo_active) { gfxSet3D(stereo); stereo_active = stereo; }
+		g_tick++; /* Animation time advances once, irrespective of eye count. */
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		C2D_TextBufClear(g_text);
-		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
-		C2D_SceneBegin(top);
+		for (int eye = 0; eye < (stereo ? 2 : 1); eye++) {
+		g_eye = stereo ? (eye ? 1 : -1) : 0; g_parallax = 0;
+		C3D_RenderTarget *target = eye ? right : top;
+		C2D_TargetClear(target, C2D_Color32(0, 0, 0, 255));
+		C2D_SceneBegin(target);
 #ifdef DOI_LINKSHEET
 		draw_link_sheet(DOI_LINKSHEET);
 #else
@@ -3752,7 +3893,7 @@ int main(void)
 			if (ui.widescreen) {
 				C3D_Mtx view;
 				Mtx_Identity(&view);
-				view.r[0].x = view.r[1].y = 225.0f / VIEW_H;
+				view.r[0].x = view.r[1].y = scene_camera.view.scale;
 				view.r[0].w = TOP_W * .5f * (1 - view.r[0].x);
 				view.r[1].w = TOP_H * .5f * (1 - view.r[1].y);
 				C2D_ViewRestore(&view);
@@ -3772,19 +3913,22 @@ int main(void)
 				text(2,12,.35f,WHITE,"Pezo %.1f %d floor%d talk%d",q.x+game.jails[i].walk_x,q.y+8,game.jails[i].lower,prison_can_talk(&game,i));break;
 			}
 #endif
-			if (ui.crt) crt_overlay(scene_camera.view.w);
-			draw_level_name(&game);
-			draw_dialogue(&game.dlg);
 			const float viewport_x=BASE_OX+(VIEW_W-scene_camera.view.w)*.5f;
+			const float viewport_y=BASE_OY+(VIEW_H-scene_camera.view.h)*.5f;
 			g_camx=game.cx*ROOM_W-scene_camera.view.x+(VIEW_W-scene_camera.view.w)*.5f;
-			g_camy=game.cy*ROOM_H-scene_camera.view.y;
-			if(game.outside || game.level<=0)g_camx=g_camy=0;
+			g_camy=game.cy*ROOM_H-scene_camera.view.y+(VIEW_H-scene_camera.view.h)*.5f;
+			if(game.outside || game.level<=0){
+				g_camx=(VIEW_W-scene_camera.view.w)*.5f-scene_camera.view.x;
+				g_camy=(VIEW_H-scene_camera.view.h)*.5f-scene_camera.view.y;
+			}
 			if (ui.screen == SCR_PLAY && game.death_tick > DEATH_WAIT_TICKS) {
 				const int age = game.death_tick;
 				if (age >= DEATH_RED_TICK && age < DEATH_BLACK_TICK + 29) {
 					const int alpha = age > DEATH_BLACK_TICK ? (age - DEATH_BLACK_TICK) * 255 / 29 : 0;
-					C2D_DrawRectSolid(viewport_x, BASE_OY, 0, scene_camera.view.w, VIEW_H, C2D_Color32(198, 0, 0, 255));
+					C2D_DrawRectSolid(viewport_x, viewport_y, 0, scene_camera.view.w, scene_camera.view.h, C2D_Color32(198, 0, 0, 255));
+					depth_set(stereo_link_plane(&game));
 					draw_link(&game.p, game.p.x, game.p.y + LINK_ORIGIN_Y, 1);
+					depth_set(0);
 					if (alpha) dim_top(alpha);
 				} else if (age < DEATH_RED_TICK) dim_top((age - DEATH_WAIT_TICKS) * 255 / 29);
 			}
@@ -3794,6 +3938,7 @@ int main(void)
 				if (t < REVIVE_HEAL) {
 					dim_top(255);
 					g_revival_glow = t >= REVIVE_ORBIT && t < REVIVE_ORBIT + 90;
+					depth_set(stereo_link_plane(&game));
 					draw_link(&game.p, game.p.x, game.p.y + LINK_ORIGIN_Y, 1);
 					g_revival_glow = false;
 					if (t >= REVIVE_RISE && t < REVIVE_SHATTER) {
@@ -3816,13 +3961,18 @@ int main(void)
 					if (t >= REVIVE_SHATTER && t < REVIVE_SHATTER + 32)
 						sprite(SPR_COUNT + drinks_sPotExplosion_0_idx + (t - REVIVE_SHATTER) / 4, x - 1, y - 23);
 				}
+				depth_set(0);
 				if (t >= REVIVE_WHITE) {
 					const int white = t < REVIVE_HEAL ? t - REVIVE_WHITE : REVIVE_END - t;
-					C2D_DrawRectSolid(viewport_x, BASE_OY, 0, scene_camera.view.w, VIEW_H,
+					C2D_DrawRectSolid(viewport_x, viewport_y, 0, scene_camera.view.w, scene_camera.view.h,
 					    C2D_Color32(255, 255, 255, white * 255 / 125));
 				}
 			}
 			g_camx=g_camy=0;
+			C2D_ViewReset(); /* Interface keeps its physical size while the world zooms. */
+			if(ui.crt)crt_overlay(ui.widescreen?400:VIEW_W,ui.widescreen?225:VIEW_H);
+			draw_level_name(&game);
+			draw_dialogue(&game.dlg);
 			if (ui.screen == SCR_MAP) draw_map(&game, &ui);
 			else if (ui.screen != SCR_PLAY) dim_top(90);
 			if (game.win_timer > 0 && FINAL_WIN_TICKS - game.win_timer > 350) {
@@ -3832,7 +3982,7 @@ int main(void)
 			if (game.final_gate_tick) for (int i = 0; i < 3; i++) {
 				const int hit = game.final_gate_tick - FINAL_GATE_FIRST_ATTACK - i * FINAL_GATE_ATTACK_GAP - FINAL_GATE_FLIGHT;
 				if (hit >= 0 && hit < 40)
-					C2D_DrawRectSolid(viewport_x, BASE_OY, 0, scene_camera.view.w, VIEW_H, C2D_Color32(255, 255, 255, (20 - abs(hit - 20)) * 9));
+					C2D_DrawRectSolid(ui.widescreen?0:BASE_OX,ui.widescreen?7.5f:BASE_OY,0,ui.widescreen?400:VIEW_W,ui.widescreen?225:VIEW_H,C2D_Color32(255,255,255,(20-abs(hit-20))*9));
 			}
 			C2D_ViewReset();
 			if (ui.widescreen) {
@@ -3847,11 +3997,15 @@ int main(void)
 			}
 		}
 #endif
+		depth_set(0);
+		} /* top eyes */
+		g_eye = 0; g_parallax = 0;
 		C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 255));
 		C2D_SceneBegin(bot);
 		if (ui.screen == SCR_PLAY || ui.screen == SCR_MAP) draw_hud(&game, &ui);
 		else draw_menu(&ui, &game, notice);
 		C3D_FrameEnd(0);
+		memory_probe_frame(&game,C3D_GetCmdBufUsage());
 	}
 
 	load_character(0, 0);

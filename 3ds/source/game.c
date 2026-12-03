@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "game_int.h"
+#include "memory_probe.h"
 #include "camera.h"
 #include "prisoners.h"
 #include "village_arcade.h"
@@ -1416,6 +1417,7 @@ static bool outline_walk(const Game *g, int x, int feet, bool lower)
 
 static bool trace_outline(const Game *g, bool lower, int goal_x, int goal_feet)
 {
+	memory_probe_stack();
 	/* Prefer exact entrances over an arbitrary centre on the wrong floor.
 	   Include the stair landing for this floor as a separate destination. */
 	int points[4 * DUN_SIDE_DOORS + MAX_INTERIOR_STAIRS + 1][2], n = 0;
@@ -1446,8 +1448,11 @@ static bool trace_outline(const Game *g, bool lower, int goal_x, int goal_feet)
 		points[n][0] = x;
 		points[n++][1] = y;
 	}
-	uint8_t seen[TRACE_H][TRACE_W] = {{0}};
-	uint16_t queue[TRACE_H * TRACE_W];
+	/* Shared bounded workspace: these synchronous searches never nest.
+	   A stack copy used 12 KiB inside build_cell's own geometry frame. */
+	static uint8_t seen[TRACE_H][TRACE_W];
+	static uint16_t queue[TRACE_H * TRACE_W];
+	memset(seen,0,sizeof seen);
 	int head = 0, tail = 0;
 	int x0 = n ? points[0][0] : ROOM_W / 2 / TRACE_STEP;
 	int y0 = n ? points[0][1] : ROOM_H / 2 / TRACE_STEP;
@@ -3140,6 +3145,7 @@ static int select_spike_tracks(const Game *g, const DunRoom *room, int room_inde
 
 static void build_cell(Game *g)
 {
+	memory_probe_stack();
 	g->gem_trade_active = false;
 	g->zora_reward = (Reward){0};
 	g->zora_tick = 0;
@@ -4788,8 +4794,11 @@ static bool guide_to_door(Game *g, int side, float target)
 	const float x = g->p.x, y = g->p.y;
 	const float base_x = h ? x : target, base_y = h ? target : y;
 	const int sx = R + (int)(x - base_x), sy = R + (int)(y - base_y);
-	uint8_t seen[W * W] = {0};
-	uint16_t queue[W * W];
+	/* start_scroll can build another room before returning. Do not retain
+	   a 16 KiB search frame on its call stack while doing so. */
+	static uint8_t seen[W * W];
+	static uint16_t queue[W * W];
+	memset(seen,0,sizeof seen);
 	if (!door_walk_segment(g, x, y, base_x + sx - R, base_y + sy - R)) return false;
 	int head = 0, tail = 0;
 	queue[tail++] = sy * W + sx;
@@ -4914,6 +4923,7 @@ static bool outside_lane(const Game *g, int side)
 /* Starts the scroll when Link walks towards an opening and is far enough in. Stairs and closed doors stay with the plain edge check. */
 static bool start_scroll(Game *g, float vx, float vy)
 {
+	memory_probe_stack();
 	static const int ORDER[4] = { SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM };
 	Player *p = &g->p;
 	if ((g->level <= 0 && !g->outside) || (vx == 0 && vy == 0)) return false;

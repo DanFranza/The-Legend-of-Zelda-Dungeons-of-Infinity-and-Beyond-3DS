@@ -7,21 +7,47 @@ static float confine(float target,float lo,float extent,float view)
 	return fmaxf(lo,fminf(lo+extent-view,target));
 }
 
+static void wide_view(CameraView *c,float room_width)
+{
+	/* Fill 400x225 without stretching. Narrow rooms use a closer camera;
+	   broad rooms keep the wider field of view of the source-sized view. */
+	c->w=fminf(room_width,400.0f/(225.0f/VIEW_H));
+	c->scale=400.0f/c->w;c->h=225.0f/c->scale;
+}
+
 CameraView camera_view(const Game *g,bool wide)
 {
 	CameraView c={.w=VIEW_W,.h=VIEW_H,.scale=1,.room=-1};
-	if(wide){c.scale=225.0f/VIEW_H;c.w=400/c.scale;}
-	if(g->outside || g->level<=0){c.x=(VIEW_W-c.w)*.5f;return c;}
+	if(g->outside || g->level<=0){
+		if(wide){
+			wide_view(&c,ROOM_W);
+			/* Exterior art and seams retain their original 224px slices. */
+			if(g->outside)c.y=confine(g->p.y+LINK_ORIGIN_Y-c.h*.5f-22,0,VIEW_H,c.h);
+		}
+		return c;
+	}
 	const int id=g->dun.map[g->cy][g->cx];
 	if(id<0 || id>=g->dun.nrooms)return c;
 	c.room=id;
 	const DunRoom *r=&g->dun.rooms[id];
+	if(wide)wide_view(&c,r->gw*ROOM_W);
 	const float wx=g->cx*256+g->p.x,wy=g->cy*256+g->p.y+LINK_ORIGIN_Y;
-	/* oCamera.Cam_UpdatePos: Link-centred, vertical bias 22, source
-	   room bounds and a 16px bottom margin. Small rooms stay centred
-	   in the wider view rather than being stretched to fill it. */
+	/* Preserve source follow, the 22px vertical bias and the bottom margin.
+	   Native has the source viewport; 16:9 adapts only its field of view. */
 	c.x=confine(wx-c.w*.5f,r->gx*256,r->gw*256,c.w);
 	c.y=confine(wy-c.h*.5f-22,r->gy*256,r->gh*256-16,c.h);
+	return c;
+}
+
+CameraView camera_blend(CameraView from,CameraView to,float t)
+{
+	t=fmaxf(0,fminf(1,t));
+	CameraView c=to;
+	c.scale=from.scale+(to.scale-from.scale)*t;
+	c.w=(from.w*from.scale+(to.w*to.scale-from.w*from.scale)*t)/c.scale;
+	c.h=(from.h*from.scale+(to.h*to.scale-from.h*from.scale)*t)/c.scale;
+	c.x=from.x+from.w*.5f+(to.x+to.w*.5f-from.x-from.w*.5f)*t-c.w*.5f;
+	c.y=from.y+from.h*.5f+(to.y+to.h*.5f-from.y-from.h*.5f)*t-c.h*.5f;
 	return c;
 }
 

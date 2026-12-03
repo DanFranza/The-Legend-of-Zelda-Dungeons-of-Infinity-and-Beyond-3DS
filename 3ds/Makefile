@@ -53,12 +53,12 @@ CFLAGS	:=	-g -Wall -O2 -mword-relocations \
 			-ffunction-sections \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__ $(EXTRA_CFLAGS)
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -fstack-usage -Werror=stack-usage=8192 $(EXTRA_CFLAGS)
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) $(EXTRA_LDFLAGS)
 
 LIBS	:= -lcitro2d -lcitro3d -lctru -lm
 
@@ -199,9 +199,17 @@ else
 #---------------------------------------------------------------------------------
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
-$(OFILES_SOURCES) : $(HFILES)
+$(OFILES_SOURCES) : $(HFILES) $(MAKEFILE_LIST)
 
 $(OUTPUT).elf	:	$(OFILES)
+
+# smdhtool's default flags describe a 2D application. Keep the 3D capability
+# in the reproducible icon build, for both the embedded 3DSX and the CIA icon.
+$(OUTPUT).smdh: $(APP_ICON) $(TOPDIR)/tools/enable_smdh_3d.py $(MAKEFILE_LIST)
+	@smdhtool --create "$(APP_TITLE)" "$(APP_DESCRIPTION)" "$(APP_AUTHOR)" "$(APP_ICON)" "$@"
+	@python3 "$(TOPDIR)/tools/enable_smdh_3d.py" "$@"
+	@echo built ... $(notdir $@)
+
 
 #---------------------------------------------------------------------------------
 # you need a rule like this for each extension you use as binary data

@@ -20,12 +20,29 @@ int main(void)
 	c=camera_view(&g,true);
 	CHECK(NEAR(c.x,1024-c.w) && NEAR(c.y,1040));
 	CHECK(NEAR(400/c.w,225/c.h) && NEAR(c.scale,225.0f/224));
-	/* A small room is centred with borders, never nonuniformly enlarged. */
+	/* Narrow rooms fill 16:9 with a uniform zoom and vertical follow. */
 	g.dun.rooms[0].gw=g.dun.rooms[0].gh=1;g.cx=2;g.cy=3;
 	c=camera_view(&g,true);
-	CHECK(NEAR(c.x,512+(256-c.w)*.5f));
+	CHECK(NEAR(c.x,512) && NEAR(c.w,256) && NEAR(c.h,144));
+	CHECK(NEAR(c.scale,1.5625f) && NEAR(c.w*c.scale,400) && NEAR(c.h*c.scale,225));
 	CHECK(NEAR(16*c.scale,16*(400/c.w)));
 	g.outside=true;c=camera_view(&g,false);CHECK(NEAR(c.x,0) && NEAR(c.y,0));
+	for(int feet=24;feet<=216;feet++){
+		g.p.y=feet-LINK_ORIGIN_Y;c=camera_view(&g,true);
+		CHECK(NEAR(c.w*c.scale,400) && NEAR(c.h*c.scale,225));
+		CHECK(c.y>=0 && c.y+c.h<=224.001f);
+		CHECK(feet>=c.y && feet<=c.y+c.h);
+	}
+	CameraView narrow=c;
+	g.outside=false;g.dun.rooms[0].gw=2;
+	CameraView broad=camera_view(&g,true);
+	for(int i=0;i<=64;i++){
+		float t=i/64.f;CameraView blend=camera_blend(narrow,broad,t);
+		CHECK(NEAR(blend.w*blend.scale,400) && NEAR(blend.h*blend.scale,225));
+		CHECK(NEAR(blend.x+blend.w*.5f,(1-t)*(narrow.x+narrow.w*.5f)+t*(broad.x+broad.w*.5f)));
+	}
+	CHECK(NEAR(camera_blend(narrow,broad,0).scale,narrow.scale));
+	CHECK(NEAR(camera_blend(narrow,broad,1).scale,broad.scale));
 	int clip[4];
 	CHECK(camera_scissor(0,0,200,120,1,clip));
 	CHECK(clip[0]==120 && clip[1]==200 && clip[2]==240 && clip[3]==400);
@@ -40,6 +57,6 @@ int main(void)
 	}
 	g.outside=false;g.dun.map[g.cy][g.cx]=-1;
 	CHECK(camera_view(&g,true).room==-1);
-	puts("Camera: source follow/clamps, seam continuity and uniform 16:9 scale OK");
+	puts("Camera: native/large/narrow/outside, uniform full-width 16:9 and smooth transitions OK");
 	return 0;
 }

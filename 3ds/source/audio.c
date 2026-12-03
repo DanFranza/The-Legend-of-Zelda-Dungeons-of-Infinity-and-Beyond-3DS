@@ -130,7 +130,13 @@ static int16_t *load_track(int track)
 
 void audio_music(int track)
 {
-	if (!g_ready || track == g_track) return;
+	if (!g_ready) return;
+	/* The queued loop no longer needs the one-shot introduction once
+	   NDSP has returned its buffer. Do this even if the song is unchanged. */
+	if (g_intro && g_intro_buf.status == NDSP_WBUF_DONE) {
+		linearFree(g_intro); g_intro = NULL;
+	}
+	if (track == g_track) return;
 	stop_music();
 	if (!g_has_pack || track < 0 || track >= MUS_COUNT || g_pack.music != MUS_COUNT) return;
 	int index = g_pack.sfx + track, intro = audio_intro_of(track);

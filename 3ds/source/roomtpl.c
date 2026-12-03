@@ -29,14 +29,13 @@ void roomtpl_unload(void)
 
 int roomtpl_count(int cls) { return cls >= 0 && cls < NCLASSES ? g_count[cls] : 0; }
 
-bool roomtpl_load_memory(const uint8_t *data, long size)
+/* Takes ownership of the file allocation; no second full copy at load time. */
+static bool parse_owned(uint8_t *data, long size)
 {
 	roomtpl_unload();
-	if (size < 7 || memcmp(data, "DOIT", 4) != 0 || u16(data + 4) < 2 || u16(data + 4) > 5 || (data[6] != 4 && data[6] != 7 && data[6] != NCLASSES)) return false;
+	g_data = data;
+	if (size < 7 || memcmp(data, "DOIT", 4) != 0 || u16(data + 4) < 2 || u16(data + 4) > 5 || (data[6] != 4 && data[6] != 7 && data[6] != NCLASSES)) { roomtpl_unload(); return false; }
 	g_version = u16(data + 4); const int classes = data[6];
-	g_data = malloc((size_t)size);
-	if (!g_data) return false;
-	memcpy(g_data, data, (size_t)size);
 	long pos = 7;
 	for (int c = 0; c < classes; c++) {
 		if (pos + 2 > size) goto bad;
@@ -67,6 +66,15 @@ bad:
 	return false;
 }
 
+bool roomtpl_load_memory(const uint8_t *data, long size)
+{
+	if (!data || size < 7 || size > (32L << 20)) return false;
+	uint8_t *copy = malloc((size_t)size);
+	if (!copy) return false;
+	memcpy(copy, data, (size_t)size);
+	return parse_owned(copy, size);
+}
+
 bool roomtpl_load(const char *path)
 {
 	FILE *f = fopen(path, "rb");
@@ -75,10 +83,10 @@ bool roomtpl_load(const char *path)
 	long size = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	uint8_t *buf = size > 0 && size < (32L << 20) ? malloc((size_t)size) : NULL;
-	bool ok = buf && fread(buf, 1, (size_t)size, f) == (size_t)size && roomtpl_load_memory(buf, size);
+	const bool read_ok = buf && fread(buf, 1, (size_t)size, f) == (size_t)size;
 	fclose(f);
-	free(buf);
-	return ok;
+	if (!read_ok) { free(buf); return false; }
+	return parse_owned(buf, size);
 }
 
 static uint32_t next(uint32_t *s)

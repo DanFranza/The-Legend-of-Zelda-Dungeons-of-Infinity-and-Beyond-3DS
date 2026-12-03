@@ -2,6 +2,12 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v53 fills the in-game 16:9 viewport in the exterior and narrow castle rooms,
+using a uniform zoom and vertical follow. Large rooms keep their broader camera.
+Stereoscopic rendering follows the console slider. The stack-overflow fix for
+the reported Old 3DS CIA crash is included. See [the v53 report](docs/FIDELITY-V53.md)
+for the framing tradeoff, memory checks and physical-hardware limits.
+
 ## Build
 
 Requires devkitPro with the `3ds-dev` group (`tex3ds`, `3dsxtool`) and Python 3 with Pillow. Run from `3ds/`, after a root `python3 build.py` has produced `../.build`:
@@ -24,11 +30,11 @@ The result is `doi3ds.3dsx`. Run the tests with `python3 -m unittest discover -s
 
 ## Status
 
-**Natural 16:9 and continuous room camera (v51).** Display uses uniform scaling
+**Natural 16:9 and continuous room camera (v51, historical).** Display uses uniform scaling
 and a wider field of view, preserving sprite proportions. Large rooms follow
 Link continuously using the source 256 × 256 geometry, the 22-pixel vertical
 bias and the original room bounds. Storage-cell boundaries no longer trigger
-an automatic screen scroll. Small rooms remain centred with side borders.
+an automatic screen scroll. The small-room borders of v51 are replaced by the full-width camera in v53.
 Options offers **Display: Native / 16:9**, both before and during play. The
 bottom screen retains its own scale. Save format **38** requires a new run;
 older saves are backed up before replacement. See
