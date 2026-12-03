@@ -31,7 +31,7 @@ static const MenuDef MENUS[FM_COUNT] = {
 	[FM_BONUS] = { "Pick a Bonus Item", 22, true, 8,
 		{ "None", "100 Rupees", "+1 Inv Slot", "+1 Health", "Wooden Shield", "Rod of Stone", "10 Fire Orbs", "Antidote" } },
 	[FM_CHALLENGES] = { "Challenges", 22, true, 7, { "Back", "Preset", "Classic", "Survival", "Dungeon", "Restrictions", "Defaults" } },
-	[FM_SETTINGS] = { "Settings", 22, true, 5, { "Back", "Effects", "Music", "CRT", "Display" } },
+	[FM_SETTINGS] = { "Settings", 22, true, 5, { "Back", "Effects", "Music", "Frame", "Display" } },
 	[FM_CHARACTER] = { "Select a Character", 22, false, 0, { 0 } },
 	[FM_CONTROLS] = { "Controls", 22, true, 9, { "Back", "Sword", "Action", "Item", "Map", "Strafe", "Inventory", "HUD", "Cycle" } },
 	[FM_CREDITS] = { "Credits", 32, false, 0, { 0 } },

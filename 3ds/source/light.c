@@ -33,7 +33,7 @@ bool light_add(LightSet *s, float x, float y, float radius, float r, float g, fl
 	return true;
 }
 
-void light_grid(const LightSet *s, float ambient, float out[LIGHT_ROWS][LIGHT_COLS][3])
+void light_grid_at(const LightSet *s, float ambient, int ox,int oy,float out[LIGHT_ROWS][LIGHT_COLS][3])
 {
 	if (!g_lut_ready) lut_init();
 	float base[3] = { ambient, ambient, ambient };
@@ -47,16 +47,16 @@ void light_grid(const LightSet *s, float ambient, float out[LIGHT_ROWS][LIGHT_CO
 	for (int n = 0; n < s->n; n++) {
 		const Light *l = &s->l[n];
 		const float reach = CUTOFF * l->radius, inv = 1.0f / l->radius;
-		int i0 = (int)floorf((l->x - reach) / LIGHT_STEP), i1 = (int)ceilf((l->x + reach) / LIGHT_STEP);
-		int j0 = (int)floorf((l->y - reach) / LIGHT_STEP), j1 = (int)ceilf((l->y + reach) / LIGHT_STEP);
+		int i0 = (int)floorf((l->x - ox - reach) / LIGHT_STEP), i1 = (int)ceilf((l->x - ox + reach) / LIGHT_STEP);
+		int j0 = (int)floorf((l->y - oy - reach) / LIGHT_STEP), j1 = (int)ceilf((l->y - oy + reach) / LIGHT_STEP);
 		if (i0 < 0) i0 = 0;
 		if (j0 < 0) j0 = 0;
 		if (i1 > LIGHT_COLS - 1) i1 = LIGHT_COLS - 1;
 		if (j1 > LIGHT_ROWS - 1) j1 = LIGHT_ROWS - 1;
 		for (int j = j0; j <= j1; j++) {
-			const float dy = (float)(j * LIGHT_STEP) - l->y;
+			const float dy = (float)(oy + j * LIGHT_STEP) - l->y;
 			for (int i = i0; i <= i1; i++) {
-				const float dx = (float)(i * LIGHT_STEP) - l->x;
+				const float dx = (float)(ox + i * LIGHT_STEP) - l->x;
 				const float d = sqrtf(dx * dx + dy * dy) * inv;
 				if (d >= CUTOFF) continue;
 				const float f = d * LUT_PER_UNIT;
@@ -68,6 +68,27 @@ void light_grid(const LightSet *s, float ambient, float out[LIGHT_ROWS][LIGHT_CO
 			}
 		}
 	}
+}
+
+void light_grid(const LightSet *s,float ambient,float out[LIGHT_ROWS][LIGHT_COLS][3])
+{
+ light_grid_at(s,ambient,0,0,out);
+}
+
+void light_merge(LightSet *room,const LightSet *cell,int dx,int dy)
+{
+ const int prior=room->n;
+ bool matched[LIGHT_MAX]={false};
+ for(int i=0;i<cell->n;i++){
+  Light l=cell->l[i];l.x+=dx;l.y+=dy;
+  int k;
+  for(k=0;k<prior;k++){
+   const Light *p=&room->l[k];
+   if(!matched[k] && fabsf(p->x-l.x)<.001f && fabsf(p->y-l.y)<.001f &&
+      p->radius==l.radius && p->r==l.r && p->g==l.g && p->b==l.b){matched[k]=true;break;}
+  }
+  if(k==prior)light_add(room,l.x,l.y,l.radius,l.r,l.g,l.b);
+ }
 }
 
 void light_flicker_init(Flicker *f, uint32_t seed)

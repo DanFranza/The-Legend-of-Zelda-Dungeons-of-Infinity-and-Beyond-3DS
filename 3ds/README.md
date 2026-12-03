@@ -2,6 +2,10 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v55 removes artificial horizontal scanlines and shares lighting across the
+storage cells of each large room. The optional Retro frame keeps the border.
+See [the v55 report](docs/FIDELITY-V55.md) for reproduction and validation.
+
 v54 reduces rendering cost in populated and large rooms, shares lighting between
 stereo views, and aligns fractional world coordinates at cell boundaries.
 See [the v54 report](docs/FIDELITY-V54.md) for before/after measurements and tests.

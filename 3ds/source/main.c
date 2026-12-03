@@ -1524,6 +1524,7 @@ static void crop_playfield(void)
 }
 
 static void dark_draw(const Game *g);
+static bool camera_lights(const Game *g,LightSet *out,int *ox,int *oy);
 
 static void weather_draw(const Game *g)
 {
@@ -1551,20 +1552,20 @@ static void weather_draw(const Game *g)
    The original lets a bright light lift a pixel past its own colour; this multiply can only darken, so the light stops at 1. */
 /* Light colours are independent of the eye. Eight visible cached cells (or
    the two exterior transition slices) share one packed mesh per frame. */
-static void light_quads(const LightSet *set, float x, float y)
+static void light_quads(const LightSet *set, float x, float y,int ox,int oy)
 {
-	static struct { LightSet set; uint32_t colours[LIGHT_ROWS][LIGHT_COLS]; } cache[8];
+	static struct { LightSet set; int ox,oy; uint32_t colours[LIGHT_ROWS][LIGHT_COLS]; } cache[8];
 	static unsigned tick,count;
 	static float grid[LIGHT_ROWS][LIGHT_COLS][3];
 	if(tick!=g_tick){tick=g_tick;count=0;}
 	unsigned slot=0;
-	while(slot<count && (cache[slot].set.n!=set->n || memcmp(cache[slot].set.l,set->l,set->n*sizeof(Light))))slot++;
+	while(slot<count && (cache[slot].ox!=ox || cache[slot].oy!=oy || cache[slot].set.n!=set->n || memcmp(cache[slot].set.l,set->l,set->n*sizeof(Light))))slot++;
 	/* At most eight camera cells are assembled. Outside transitions use two.
 	   A bounded fallback remains correct if a future renderer needs more. */
 	if(slot==count){
 		if(count<8)count++;else slot=7;
-		cache[slot].set=*set;
-		light_grid(set,0,grid);
+		cache[slot].set=*set;cache[slot].ox=ox;cache[slot].oy=oy;
+		light_grid_at(set,0,ox,oy,grid);
 		for(int j=0;j<LIGHT_ROWS;j++)for(int i=0;i<LIGHT_COLS;i++){
 			const float *v=grid[j][i];
 			cache[slot].colours[j][i]=C2D_Color32((u32)(fminf(v[0],1)*255+.5f),
@@ -1584,7 +1585,9 @@ static void dark_draw(const Game *g)
 {
 	static const int DSX[4] = { 0, 1, 0, -1 }, DSY[4] = { -1, 0, 1, 0 };
 	static LightSet now, before;
-	const bool dark = (game_lights(g, &now) > 0 || game_room_dark(g)) && !(g->outside && g_wx.flash);
+	int ox=0,oy=0;
+	if(!camera_lights(g,&now,&ox,&oy))game_lights(g,&now);
+	const bool dark = (now.n > 0 || game_room_dark(g)) && !(g->outside && g_wx.flash);
 	const Transition *tr = &g->trans;
 	const bool old_dark = tr->active && game_old_lights(g, &before) >= 0;
 	if (!dark && !old_dark) return;
@@ -1592,10 +1595,10 @@ static void dark_draw(const Game *g)
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
 	if (tr->active) {
 		const float shift = tr->dist * (float)tr->t / (float)tr->dur;
-		if (old_dark) light_quads(&before, -DSX[tr->side] * shift, -DSY[tr->side] * shift);
-		if (dark) light_quads(&now, DSX[tr->side] * (tr->dist - shift), DSY[tr->side] * (tr->dist - shift));
+		if (old_dark) light_quads(&before, -DSX[tr->side] * shift, -DSY[tr->side] * shift,0,0);
+		if (dark) light_quads(&now, DSX[tr->side] * (tr->dist - shift), DSY[tr->side] * (tr->dist - shift),ox,oy);
 	} else {
-		light_quads(&now, 0, 0);
+		light_quads(&now, 0, 0,ox,oy);
 	}
 	C2D_Flush();
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
@@ -2259,12 +2262,11 @@ static void dim_top(u32 alpha)
 	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, alpha));
 }
 
-/* A cheap CRT look on the playfield: scanlines, a darkened rim and rounded corners. It is not the CRT-Lottes shader of the original. */
+/* Optional retro frame: soft rim and rounded corners, without artificial
+   scanlines that stripe the moving image on the 3DS LCD. */
 static void crt_overlay(float width,float height)
 {
 	const float ox=(TOP_W-width)*.5f,oy=(TOP_H-height)*.5f;
-	const u32 line = C2D_Color32(0, 0, 0, 70);
-	for (int y = 1; y < height; y += 2) C2D_DrawRectSolid(ox, oy + y, 0, width, 1, line);
 	const u32 dark = C2D_Color32(0, 0, 0, 110), clear = C2D_Color32(0, 0, 0, 0);
 	const float e = 14;
 	C2D_DrawRectangle(ox, oy, 0, width, e, dark, dark, clear, clear);
@@ -3025,7 +3027,7 @@ static void draw_menu(const Ui *u, const Game *g, const char *notice)
 	}
 	case SCR_OPTIONS: {
 		text(60, 20, 0.9f, WHITE, "Options");
-		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "CRT effect", "Display", "Back" };
+		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "Retro frame", "Display", "Back" };
 		for (int i = 0; i < OPT_COUNT; i++) {
 			u32 c = i == u->cursor ? GOLD : WHITE;
 			const int y = 50 + i * 32;
@@ -3511,7 +3513,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v54.log");
+	memory_probe_begin(DATA_DIR "/memory-v55.log");
 	static Game game;
 	static Ui ui;
 	Users users;
@@ -4028,6 +4030,9 @@ int main(void)
 			}
 			g_camx=g_camy=0;
 			C2D_ViewReset(); /* Interface keeps its physical size while the world zooms. */
+#ifdef DOI_SEAM_PROBE
+			text(2,2,.4f,WHITE,"%s %s",ui.widescreen?"Wide":"Native",stereo?"3D":"2D");
+#endif
 			if(ui.crt)crt_overlay(ui.widescreen?400:VIEW_W,ui.widescreen?225:VIEW_H);
 			draw_level_name(&game);
 			draw_dialogue(&game.dlg);

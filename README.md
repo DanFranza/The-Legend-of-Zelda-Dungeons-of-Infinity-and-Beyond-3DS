@@ -4,6 +4,12 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v55 — Horizontal lines and room-lighting seams.** Artificial scanlines are
+removed; the optional **Retro frame** keeps only the soft border. Large rooms
+share one lighting field so torches and Link’s lamp no longer stop at 256-pixel
+cell boundaries. [Validation](3ds/docs/FIDELITY-V55.md), [CIA](doi3ds.cia),
+[3DSX](doi3ds.3dsx), [FBI QR code](QR-FBI-Zelda-DOI-v55.png).
+
 **v54 — Rendering performance and moving-camera seams.** Lighting calculations
 are shared between eyes, offscreen geometry is rejected sooner, and redundant
 GPU scissor changes are avoided. World atlas pieces retain the same fractional

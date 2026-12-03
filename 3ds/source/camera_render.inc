@@ -4,10 +4,11 @@
 static struct {
 	Game cells[8];
 	bool used[8],valid,was_transition;
-	int level,room,template_index,transform;
+	int level,room,template_index,transform,cx,cy;
 	bool tent,outside;
 	uint32_t seed,revision;
 	CameraView view,previous,from,to;
+	LightSet lights[2];int light_rooms[2],nlight_rooms;unsigned light_tick;
 } scene_camera;
 
 static uint32_t camera_revision(const Game *g)
@@ -68,6 +69,7 @@ static void camera_prepare(const Game *g,const Ui *u)
 	   cell clips its own fragment of the sprite, avoiding seam cut-offs. */
 	for(int i=0;i<8;i++)if(scene_camera.used[i]){
 		Game *s=&scene_camera.cells[i];
+		s->flick[0]=g->flick[0]; /* one lamp flicker across the entire room */
 		s->p=g->p;s->p.x+=(g->cx-s->cx)*ROOM_W;s->p.y+=(g->cy-s->cy)*ROOM_H;
 		s->stair_dir=g->stair_dir;s->stair_origin=g->stair_origin;s->stair_lower=g->stair_lower;
 		s->stair_start_x=g->stair_start_x+(g->cx-s->cx)*ROOM_W;
@@ -76,10 +78,45 @@ static void camera_prepare(const Game *g,const Ui *u)
 		s->carry_bomb=g->carry_bomb;s->carry_shot=g->carry_shot;s->carry_chicken=g->carry_chicken;
 		s->hinox_throw_anim=g->hinox_throw_anim;s->chicken_throw_anim=g->chicken_throw_anim;
 	}
+	scene_camera.cx=g->cx;scene_camera.cy=g->cy;
 	scene_camera.level=g->level;scene_camera.seed=g->seed;scene_camera.room=target.room;
 	scene_camera.template_index=g->dun.template_index;scene_camera.transform=g->dun.transform;scene_camera.tent=g->tent;
 	scene_camera.revision=revision;scene_camera.valid=true;scene_camera.was_transition=g->trans.active;
 	scene_camera.previous=scene_camera.view;
+}
+
+/* GameMaker stores Lights_Pos/RGB per logical room, not per 256px storage
+   cell. Reconstruct that field once per frame and keep neighbouring rooms
+   separate during doorway transitions. */
+static bool camera_lights(const Game *g,LightSet *out,int *ox,int *oy)
+{
+#ifdef DOI_LIGHT_LOCAL_PROBE
+ return false; /* diagnostic reference: the former cell-local lighting */
+#endif
+ if(!scene_camera.valid || g->outside)return false;
+ const int room=g->dun.map[g->cy][g->cx];
+ if(room<0)return false;
+ if(scene_camera.light_tick!=g_tick){scene_camera.light_tick=g_tick;scene_camera.nlight_rooms=0;}
+ int group=0;
+ while(group<scene_camera.nlight_rooms && scene_camera.light_rooms[group]!=room)group++;
+ if(group==scene_camera.nlight_rooms){
+  if(group==2)return false;
+  scene_camera.light_rooms[group]=room;scene_camera.nlight_rooms++;
+  LightSet *field=&scene_camera.lights[group];light_clear(field);
+  const DunRoom *r=&g->dun.rooms[room];
+  static LightSet cell;
+  /* Current actors/projectiles get priority if the source's 48-light cap is
+     reached. A snapshot of Link's lamp must not be added once per cell. */
+  for(int pass=0;pass<2;pass++)for(int i=0;i<8;i++)if(scene_camera.used[i]){
+   const Game *s=&scene_camera.cells[i];
+   if(s->dun.map[s->cy][s->cx]!=room || ((s->cx==scene_camera.cx && s->cy==scene_camera.cy)!=(pass==0)))continue;
+   game_lights(s,&cell);
+   light_merge(field,&cell,(s->cx-r->gx)*ROOM_W,(s->cy-r->gy)*ROOM_H);
+  }
+ }
+ const DunRoom *r=&g->dun.rooms[room];
+ *ox=(g->cx-r->gx)*ROOM_W;*oy=(g->cy-r->gy)*ROOM_H;
+ *out=scene_camera.lights[group];return true;
 }
 
 static void draw_camera_world(const Game *g)

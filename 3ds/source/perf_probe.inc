@@ -66,21 +66,24 @@ static unsigned seam_frame;
 static void seam_setup(Game *g,Ui *u)
 {
  if(!seam_frame){
-  game_begin(g,0,0,1);game_start_level(g,1,1);
+  game_begin(g,0,0,1);game_start_level(g,4,1);
   memset(g->dun.map,255,sizeof g->dun.map);g->dun.nrooms=1;
   g->dun.rooms[0]=(DunRoom){.gx=1,.gy=1,.gw=2,.gh=2,.kind=ROOM_NORMAL};
   for(int y=1;y<=2;y++)for(int x=1;x<=2;x++)g->dun.map[y][x]=0;
   g->cx=g->cy=1;g->intro=g->fade=g->auto_t=0;g->dlg.active=false;g->name_show=false;
  }
- g->p.x=256+30*sinf(seam_frame*.013f);g->p.y=256+30*cosf(seam_frame*.017f);
- u->screen=SCR_PLAY;u->widescreen=(seam_frame/240)%2==0;
+ g->p.x=256+24*sinf(seam_frame*.013f);g->p.y=256+24*cosf(seam_frame*.017f);
+ u->screen=SCR_PLAY;u->widescreen=(seam_frame/240)%2==0;u->crt=true;
  seam_frame++;
 }
 static void seam_cells(const Game *g)
 {
  for(int i=0;i<8;i++)if(scene_camera.used[i]){
   Game *s=&scene_camera.cells[i];int cx=s->cx,cy=s->cy;
-  memset(s,0,sizeof *s);s->level=1;s->seed=g->seed;s->dun=g->dun;
+  memset(s,0,sizeof *s);s->level=4;s->seed=g->seed;s->dun=g->dun;
+  for(int y=0;y<ROWS;y++)for(int x=0;x<COLS;x++)s->tiles[y][x]=4;
+  if(cx==1 && cy==1){s->tiles[14][14]=6;s->torch[14][14]=TORCH_LIT;}
+  s->flick[0]=g->flick[0];
   s->cx=cx;s->cy=cy;s->p=g->p;s->p.x+=(g->cx-cx)*ROOM_W;s->p.y+=(g->cy-cy)*ROOM_H;
   for(int side=0;side<4;side++)s->edges[side].kind=DUN_OPEN;
  }

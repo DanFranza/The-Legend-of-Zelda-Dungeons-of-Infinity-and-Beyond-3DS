@@ -4,7 +4,7 @@
 #include <malloc.h>
 #include <stdio.h>
 #include <citro2d.h>
-#if defined(DOI_MEMORY_PROBE) || defined(DOI_PERF_PROBE)
+#if defined(DOI_MEMORY_PROBE) || defined(DOI_PERF_PROBE) || defined(DOI_SEAM_PROBE)
 #include "audio.h"
 #include "audiopack.h"
 #include <string.h>
@@ -37,7 +37,7 @@ void memory_probe_begin(const char *path)
  extern u32 __stacksize__;
  fprintf(log_file,"heap=%lu linear_heap=%lu stack_setting=%lu sizeof_Game=%u\n",
    envGetHeapSize(),envGetLinearHeapSize(),__stacksize__,(unsigned)sizeof(Game));fflush(log_file);
-#if defined(DOI_MEMORY_PROBE) || defined(DOI_PERF_PROBE)
+#if defined(DOI_MEMORY_PROBE) || defined(DOI_PERF_PROBE) || defined(DOI_SEAM_PROBE)
  /* This emulator has no DSP firmware. Reserve a conservative upper bound
     for the real PCM allocations instead of profiling an artificially empty
     audio heap. This code is never part of a production run. */

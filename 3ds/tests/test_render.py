@@ -123,24 +123,24 @@ static u32 last[4];
 static bool draw_visible(float x,float y,float w,float h){(void)x;(void)y;(void)w;(void)h;return true;}
 static u32 C2D_Color32(unsigned r,unsigned g,unsigned b,unsigned a){return (r&255)|((g&255)<<8)|((b&255)<<16)|((a&255)<<24);}
 static void C2D_DrawRectangle(float x,float y,float z,float w,float h,u32 a,u32 b,u32 c,u32 d){(void)x;(void)y;(void)z;(void)w;(void)h;last[0]=a;last[1]=b;last[2]=c;last[3]=d;draws++;}
-static void counted_grid(const LightSet *s,float a,float out[LIGHT_ROWS][LIGHT_COLS][3]){builds++;light_grid(s,a,out);}
-#define light_grid counted_grid
+static void counted_grid(const LightSet *s,float a,int ox,int oy,float out[LIGHT_ROWS][LIGHT_COLS][3]){builds++;light_grid_at(s,a,ox,oy,out);}
+#define light_grid_at counted_grid
 '''+function(main,'light_quads')+r'''
-#undef light_grid
+#undef light_grid_at
 int main(void){
  LightSet s={0};light_add(&s,128,100,1.4f,.6f,.4f,.2f);
- light_quads(&s,0,0);assert(builds==1);unsigned n=draws;
+ light_quads(&s,0,0,0,0);assert(builds==1);unsigned n=draws;
  u32 previous[4];memcpy(previous,last,sizeof last);
- light_quads(&s,0,0);assert(builds==1 && draws==2*n && !memcmp(previous,last,sizeof last));
+ light_quads(&s,0,0,0,0);assert(builds==1 && draws==2*n && !memcmp(previous,last,sizeof last));
  static float reference[LIGHT_ROWS][LIGHT_COLS][3];light_grid(&s,0,reference);
  for(int k=0;k<4;k++){
   const float *v=reference[LIGHT_ROWS-2+(k>>1)][LIGHT_COLS-2+(k&1)];
   assert(last[k]==C2D_Color32(fminf(v[0],1)*255+.5f,fminf(v[1],1)*255+.5f,fminf(v[2],1)*255+.5f,255));
  }
- g_tick++;light_quads(&s,0,0);assert(builds==2);
- s.l[0].x++;light_quads(&s,0,0);assert(builds==3);
+ g_tick++;light_quads(&s,0,0,0,0);assert(builds==2);
+ s.l[0].x++;light_quads(&s,0,0,0,0);assert(builds==3);
  // Overflow is bounded and subsequent lookups still produce the right mesh.
- for(int i=0;i<12;i++){s.l[0].x++;light_quads(&s,0,0);}
+ for(int i=0;i<12;i++){s.l[0].x++;light_quads(&s,0,0,0,0);}
  return 0;
 }
 ''',('light.c',))
