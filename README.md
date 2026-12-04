@@ -4,6 +4,11 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v57 — One-pixel room seams and chest interaction.** Adjacent cell masks
+now project each shared edge identically. A chest already in front of Link
+is opened before held movement can turn him away, matching GameMaker input
+order. [Validation and limits](3ds/docs/FIDELITY-V57.md).
+
 **v56 — Scrolling-room performance and pixel boundaries.** Hidden lighting
 vertices are no longer calculated, uniform light regions are merged, and
 room-edge sprites share the GPU masks’ screen-pixel boundaries. The continuous

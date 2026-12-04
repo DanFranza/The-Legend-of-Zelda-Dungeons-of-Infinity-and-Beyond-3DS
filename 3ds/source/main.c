@@ -3559,7 +3559,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v56.log");
+	memory_probe_begin(DATA_DIR "/memory-v57.log");
 	static Game game;
 	static Ui ui;
 	Users users;

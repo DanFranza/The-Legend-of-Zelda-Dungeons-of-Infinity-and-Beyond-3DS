@@ -56,7 +56,10 @@ CameraView camera_blend(CameraView from,CameraView to,float t)
 bool camera_scissor(float x,float y,float w,float h,float scale,int out[4])
 {
 	float l=200+(x-200)*scale,t=120+(y-120)*scale;
-	float r=l+w*scale,b=t+h*scale;
+	/* Transform each source edge independently. top*scale + height*scale
+	   can land on the other side of a half-pixel from (top+height)*scale,
+	   making adjacent masks overlap or leave a one-pixel gap. */
+	float r=200+(x+w-200)*scale,b=120+(y+h-120)*scale;
 	l=fmaxf(0,l);r=fminf(400,r);t=fmaxf(0,t);b=fminf(240,b);
 	if(l>=r || t>=b)return false;
 	/* Adjacent cells share exactly one pixel boundary. Overlapping

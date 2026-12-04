@@ -180,9 +180,24 @@ int main(void){
   assert(fabsf(screen(right,200)-roundf(screen(right,200)))<.0002f);
   pixel_rectangle(x,y,0,256,256,0,0,0,0);int clip[4];
   if(camera_scissor(x,y,256,256,g_stereo_scale,clip)){
-   if(screen(x,200)>0 && screen(x+256,200)<400){
+   if(screen(x,200)>0 && screen(x,200)<400)
     assert(fabsf(screen(box[0],200)-(400-clip[3]))<.0002f);
+   if(screen(x+256,200)>0 && screen(x+256,200)<400)
     assert(fabsf(screen(box[0]+box[2],200)-(400-clip[1]))<.0002f);
+   if(screen(y,120)>0 && screen(y,120)<240)
+    assert(fabsf(screen(box[1],120)-(240-clip[2]))<.0002f);
+   if(screen(y+256,120)>0 && screen(y+256,120)<240)
+    assert(fabsf(screen(box[1]+box[3],120)-(240-clip[0]))<.0002f);
+  }
+  if(k==1){
+   const float edges[]={-160.639999f,-173.440002f};
+   for(int e=0;e<2;e++){
+    const float top=edges[e];int above[4],below[4];
+    assert(camera_scissor(40,top,256,256,g_stereo_scale,above));
+    assert(camera_scissor(40,top+256,256,256,g_stereo_scale,below));
+    pixel_rectangle(40,top,0,256,256,0,0,0,0);
+    assert(above[0]==below[2]);
+    assert(fabsf(screen(box[1]+box[3],120)-(240-below[2]))<.0002f);
    }
   }
   p.pos.w=-16;pixel_image(img,&p,0);assert(last.pos.w<0 && last.center.x==0);

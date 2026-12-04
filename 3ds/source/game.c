@@ -6112,7 +6112,7 @@ void game_shop_answer(Game *g, bool accept)
 	else game_curse_task(g, CT_BUY, -1, 1);
 }
 
-static bool shop_action(Game *g)
+static bool shop_action(Game *g, bool chests_only)
 {
 	ShopItem it[SHOP_ITEMS];
 	if (!game_shop(g, it)) return false;
@@ -6129,7 +6129,7 @@ static bool shop_action(Game *g)
 			best = i; distance = d;
 		}
 	}
-	if (best < 0) return false;
+	if (best < 0 || (chests_only && it[best].item.cls != 45)) return false;
 	if (shop_check(g, it[best])) g->shop_pending = best + 1;
 	return true;
 }
@@ -6594,6 +6594,35 @@ static void use_tile(Game *g, bool sword)
 		*t = large ? TILE_LARGE_CHEST_OPEN : TILE_CHEST_OPEN;
 		chest_start(g, reward, salt, cursed, false, tx * TILE + 8, ty * TILE + (large ? 2 : 10));
 	}
+}
+
+/* oLink_Step calls Interact before Facing_Check and before applying vx/vy.
+   A small held Circle Pad direction must not turn Link away or move him out
+   of an already valid chest interaction before the button is processed. */
+static bool chest_before_move(Game *g)
+{
+ if(g->outside || g->p.dir!=DIR_UP)return false;
+ const int cell=g->cy*DUN_GRID+g->cx;
+ const float x=g->p.x,y=g->p.y-14;
+ for(int i=0;i<g->nfixed_chests;i++){
+  const FixedChest *s=&g->fixed_chests[i];const RtRect *q=&s->rect;
+  if(s->lower==g->p.lower_floor && !(g->fixed_chest_open[cell]&(1u<<i)) &&
+     x>=q->x && x<q->x+q->w && y>=q->y && y<q->y+q->h){
+   fixed_chest_action(g);return g->chest.tick || g->dlg.active;
+  }
+ }
+ const int tx=(int)floorf(x/TILE),ty=(int)floorf(y/TILE);
+ if(tx>=1 && tx<COLS-1 && ty>=1 && ty<ROWS-1){
+  const int t=g->tiles[ty][tx];
+  if(t==7 || t==TILE_LARGE_CHEST || t==TILE_ALTAR_CHEST || t==TILE_KEY_CHEST ||
+     t==TILE_KINSTONE_CHEST_0 || t==TILE_KINSTONE_CHEST_1){
+   use_tile(g,false);
+   if(g->chest.tick || g->dlg.active)return true;
+  }
+ }
+ /* Shop chests use the normal offer/confirmation path. The filter keeps
+    other purchases and activities in their existing input order. */
+ return shop_action(g, true);
 }
 
 /* Pushing against a locked door spends a key and opens it from both sides; true when it just opened. */
@@ -8094,6 +8123,8 @@ void game_step(Game *g, const Input *in)
 	push_switch_step(g);
 	if (interior_stair_step(g, in)) return;
 	const bool sword_out = p->sword_mode != SM_NONE;
+	if((in->pressed&IN_ACTION) && !(in->pressed&IN_SWORD) && !p->carry && !p->swing &&
+	   p->state==PS_FREE && !sword_out && g->hook.mode==HOOK_IDLE && chest_before_move(g))return;
 	const int keep_dir = p->dir; /* the ready sword locks the facing, and so does the Strafe control (Facing_Check stops while it is held) */
 	if (in->down & IN_UP) { vy = -1; p->dir = 0; }
 	if (in->down & IN_DOWN) { vy = 1; p->dir = 1; }
@@ -8154,7 +8185,7 @@ void game_step(Game *g, const Input *in)
 				p->carry_pot_drop = DROP_NONE;
 				p->carry_orb = 0;
 			}
-		} else if (!boss_lift_bomb(g) && !hinox_lift_bomb(g) && !lift_placed_bomb(g) && !prison_unlock(g) && !pezo_action(g) && !village_door_action(g) && !mine_door_action(g) && !chicken_lift(g) && !village_machine_action(g) && !shop_action(g) && !village_npc_action(g)) use_tile(g, false);
+		} else if (!boss_lift_bomb(g) && !hinox_lift_bomb(g) && !lift_placed_bomb(g) && !prison_unlock(g) && !pezo_action(g) && !village_door_action(g) && !mine_door_action(g) && !chicken_lift(g) && !village_machine_action(g) && !shop_action(g, false) && !village_npc_action(g)) use_tile(g, false);
 	}
 	if (g->shop_pending || g->chest.tick || g->dlg.active) return;
 	if (in->pressed & IN_CYCLE) cycle_item(g);

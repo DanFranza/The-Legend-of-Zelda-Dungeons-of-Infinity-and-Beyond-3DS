@@ -2,6 +2,9 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v57 fixes a reproduced one-pixel gap/overlap between room masks and processes
+reachable chest interactions before turning or walking. See [the v57 report](docs/FIDELITY-V57.md).
+
 v56 reduces work outside the moving camera and aligns room-edge sprites with
 integer GPU masks. See [the v56 report](docs/FIDELITY-V56.md) for measurements
 and remaining physical-console validation.
