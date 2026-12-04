@@ -33,26 +33,30 @@ bool light_add(LightSet *s, float x, float y, float radius, float r, float g, fl
 	return true;
 }
 
-void light_grid_at(const LightSet *s, float ambient, int ox,int oy,float out[LIGHT_ROWS][LIGHT_COLS][3])
+void light_grid_region_at(const LightSet *s,float ambient,int ox,int oy,int x0,int y0,int x1,int y1,float out[LIGHT_ROWS][LIGHT_COLS][3])
 {
 	if (!g_lut_ready) lut_init();
+	if(x0<0)x0=0;
+	if(y0<0)y0=0;
+	if(x1>=LIGHT_COLS)x1=LIGHT_COLS-1;
+	if(y1>=LIGHT_ROWS)y1=LIGHT_ROWS-1;
 	float base[3] = { ambient, ambient, ambient };
 	for (int n = 0; n < s->n; n++) {
 		base[0] += BASE_INTENSITY * s->l[n].r;
 		base[1] += BASE_INTENSITY * s->l[n].g;
 		base[2] += BASE_INTENSITY * s->l[n].b;
 	}
-	for (int j = 0; j < LIGHT_ROWS; j++)
-		for (int i = 0; i < LIGHT_COLS; i++) memcpy(out[j][i], base, sizeof base);
+	for (int j = y0; j <= y1; j++)
+		for (int i = x0; i <= x1; i++) memcpy(out[j][i], base, sizeof base);
 	for (int n = 0; n < s->n; n++) {
 		const Light *l = &s->l[n];
 		const float reach = CUTOFF * l->radius, inv = 1.0f / l->radius;
 		int i0 = (int)floorf((l->x - ox - reach) / LIGHT_STEP), i1 = (int)ceilf((l->x - ox + reach) / LIGHT_STEP);
 		int j0 = (int)floorf((l->y - oy - reach) / LIGHT_STEP), j1 = (int)ceilf((l->y - oy + reach) / LIGHT_STEP);
-		if (i0 < 0) i0 = 0;
-		if (j0 < 0) j0 = 0;
-		if (i1 > LIGHT_COLS - 1) i1 = LIGHT_COLS - 1;
-		if (j1 > LIGHT_ROWS - 1) j1 = LIGHT_ROWS - 1;
+		if (i0 < x0) i0 = x0;
+		if (j0 < y0) j0 = y0;
+		if (i1 > x1) i1 = x1;
+		if (j1 > y1) j1 = y1;
 		for (int j = j0; j <= j1; j++) {
 			const float dy = (float)(oy + j * LIGHT_STEP) - l->y;
 			for (int i = i0; i <= i1; i++) {
@@ -68,6 +72,11 @@ void light_grid_at(const LightSet *s, float ambient, int ox,int oy,float out[LIG
 			}
 		}
 	}
+}
+
+void light_grid_at(const LightSet *s,float ambient,int ox,int oy,float out[LIGHT_ROWS][LIGHT_COLS][3])
+{
+ light_grid_region_at(s,ambient,ox,oy,0,0,LIGHT_COLS-1,LIGHT_ROWS-1,out);
 }
 
 void light_grid(const LightSet *s,float ambient,float out[LIGHT_ROWS][LIGHT_COLS][3])

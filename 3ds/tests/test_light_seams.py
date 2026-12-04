@@ -89,3 +89,26 @@ static void C2D_DrawRectangle(float x,float y,float z,float w,float h,u32 a,u32 
 '''+body+r'''
 int main(void){crt_overlay(256,224);crt_overlay(400,225);assert(!stripes && corners==32 && gradients==8);return 0;}
 ''')
+
+    def test_partial_light_grid_matches_full_grid_and_leaves_hidden_vertices(self):
+        run_c(r'''
+#include "light.h"
+#include <assert.h>
+#include <string.h>
+static float whole[LIGHT_ROWS][LIGHT_COLS][3],part[LIGHT_ROWS][LIGHT_COLS][3];
+int main(void){
+ for(int n=0;n<1000;n++){
+  LightSet s={0};light_add(&s,220+n*.017f,230+n*.023f,1.4f,.6f,.2f,.4f);
+  light_add(&s,270,240,2.25f,.2f,.4f,.7f);
+  int x0=n%15,y0=n%19,x1=x0+1+n%17,y1=y0+1+n%13;
+  light_grid_at(&s,.05f,256*(n%2),256*((n/2)%2),whole);
+  for(int y=0;y<33;y++)for(int x=0;x<33;x++)for(int c=0;c<3;c++)part[y][x][c]=-123;
+  light_grid_region_at(&s,.05f,256*(n%2),256*((n/2)%2),x0,y0,x1,y1,part);
+  for(int y=0;y<33;y++)for(int x=0;x<33;x++){
+   if(x>=x0 && x<=x1 && y>=y0 && y<=y1)assert(!memcmp(whole[y][x],part[y][x],sizeof part[0][0]));
+   else for(int c=0;c<3;c++)assert(part[y][x][c]==-123);
+  }
+ }
+ return 0;
+}
+''',('light.c',))

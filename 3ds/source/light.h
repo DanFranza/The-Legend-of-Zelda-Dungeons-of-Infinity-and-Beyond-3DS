@@ -27,6 +27,8 @@ void light_grid(const LightSet *s, float ambient, float out[LIGHT_ROWS][LIGHT_CO
 /* Evaluate a storage cell in a shared room coordinate system. Identical world
    vertices use identical arithmetic, including at the boundary between cells. */
 void light_grid_at(const LightSet *s,float ambient,int ox,int oy,float out[LIGHT_ROWS][LIGHT_COLS][3]);
+/* Inclusive vertex rectangle. Vertices outside it are left untouched. */
+void light_grid_region_at(const LightSet *s,float ambient,int ox,int oy,int x0,int y0,int x1,int y1,float out[LIGHT_ROWS][LIGHT_COLS][3]);
 /* Union a cell's lights into a room field, translating by an exact cell offset.
    Repeated lights shared by snapshots (Link) are counted once. Multiplicity
    within a cell is preserved, and LIGHT_MAX is enforced for the whole room. */

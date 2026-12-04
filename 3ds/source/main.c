@@ -83,6 +83,7 @@ static unsigned perf_flushes;
 #define C2D_Flush() (perf_flushes++, (C2D_Flush)())
 #endif
 #include "stereo_render.inc"
+#include "pixel_render.inc"
 
 static void rect(float x, float y, float w, float h, u32 c) { if(draw_visible(OX+x,OY+y,w,h)) C2D_DrawRectSolid(OX + x, OY + y, 0, w, h, c); }
 
@@ -596,13 +597,27 @@ static void draw_bridges(const RoomRelief *r)
 	}
 }
 
+/* Conservative source-grid window for the current camera. Keep tall sprites
+   and every stereo plane in the padding, without visiting invisible rows. */
+static void draw_grid_bounds(int step,int cols,int rows,float padding,int out[4])
+{
+ out[0]=out[1]=0;out[2]=cols;out[3]=rows;
+ if(!g_composing)return;
+ const float left=200-200/g_stereo_scale,top=120-120/g_stereo_scale;
+ out[0]=(int)fmaxf(0,floorf((left-OX-padding)/step));
+ out[1]=(int)fmaxf(0,floorf((top-OY-padding)/step));
+ out[2]=(int)fminf(cols,ceilf((400-left-OX+padding)/step));
+ out[3]=(int)fminf(rows,ceilf((240-top-OY+padding)/step));
+}
+
 static void draw_source_outline(int level, const RoomRelief *r, const DunSide edges[4], bool lower)
 {
+	int bounds[4];draw_grid_bounds(WALL_STEP,WALL_COLS,WALL_ROWS,32,bounds);
 	if (r->split_floor && (r->exact_outline || r->exact_lower) && g_dungeon_art) {
 		/* A room with two visible heights has one stable projection. Overlay
 		   upper walls where the layers meet, except through its doorways. */
 		const int atlas = ART_OUTLINE_START + (level - 1) * 2;
-		for (int y = 0; y < WALL_ROWS; y++) for (int x = 0; x < WALL_COLS; x++) {
+		for (int y = bounds[1]; y < bounds[3]; y++) for (int x = bounds[0]; x < bounds[2]; x++) {
 			if(!draw_visible(OX+x*WALL_STEP-4,OY+y*WALL_STEP,16,8))continue;
 			const float px = x * WALL_STEP + 4, py = y * WALL_STEP + 4;
 			const int up = r->exact_outline && r->outline[0][y][x] &&
@@ -621,7 +636,7 @@ static void draw_source_outline(int level, const RoomRelief *r, const DunSide ed
 	if (!(lower ? r->exact_lower : r->exact_outline) || !g_dungeon_art) return;
 	depth_set(stereo_plane(lower,22));
 	const int start = ART_OUTLINE_START + (level - 1) * 2 + lower;
-	for (int y = 0; y < WALL_ROWS; y++) for (int x = 0; x < WALL_COLS; x++) {
+	for (int y = bounds[1]; y < bounds[3]; y++) for (int x = bounds[0]; x < bounds[2]; x++) {
 		if(!draw_visible(OX+x*WALL_STEP,OY+y*WALL_STEP,8,8))continue;
 		const int tile = r->outline[lower][y][x];
 		if ((!tile && (lower || !r->exterior[y][x])) || game_outline_gap(r, edges, x * WALL_STEP + 4, y * WALL_STEP + 4, lower)) continue;
@@ -1554,30 +1569,59 @@ static void weather_draw(const Game *g)
    the two exterior transition slices) share one packed mesh per frame. */
 static void light_quads(const LightSet *set, float x, float y,int ox,int oy)
 {
-	static struct { LightSet set; int ox,oy; uint32_t colours[LIGHT_ROWS][LIGHT_COLS]; } cache[8];
+	static struct { LightSet set; int ox,oy,bounds[4]; uint32_t colours[LIGHT_ROWS][LIGHT_COLS]; } cache[8];
 	static unsigned tick,count;
 	static float grid[LIGHT_ROWS][LIGHT_COLS][3];
 	if(tick!=g_tick){tick=g_tick;count=0;}
+	int bounds[4]={0,0,LIGHT_COLS-1,LIGHT_ROWS-1};
+	if(g_composing){
+		const float left=200-200/g_stereo_scale,top=120-120/g_stereo_scale;
+		const float px=BASE_OX+g_camx+x,py=BASE_OY+g_camy+y;
+		/* One extra grid step covers edge snapping and the adjacent vertices
+		   used by interpolation. No offscreen light samples are evaluated. */
+		bounds[0]=(int)fmaxf(0,floorf((left-px)/LIGHT_STEP)-1);
+		bounds[1]=(int)fmaxf(0,floorf((top-py)/LIGHT_STEP)-1);
+		bounds[2]=(int)fminf(LIGHT_COLS-1,ceilf((400-left-px)/LIGHT_STEP)+1);
+		bounds[3]=(int)fminf(LIGHT_ROWS-1,ceilf((240-top-py)/LIGHT_STEP)+1);
+		if(bounds[0]>=bounds[2] || bounds[1]>=bounds[3])return;
+	}
 	unsigned slot=0;
-	while(slot<count && (cache[slot].ox!=ox || cache[slot].oy!=oy || cache[slot].set.n!=set->n || memcmp(cache[slot].set.l,set->l,set->n*sizeof(Light))))slot++;
+	while(slot<count && (memcmp(cache[slot].bounds,bounds,sizeof bounds) || cache[slot].ox!=ox || cache[slot].oy!=oy || cache[slot].set.n!=set->n || memcmp(cache[slot].set.l,set->l,set->n*sizeof(Light))))slot++;
 	/* At most eight camera cells are assembled. Outside transitions use two.
 	   A bounded fallback remains correct if a future renderer needs more. */
 	if(slot==count){
 		if(count<8)count++;else slot=7;
-		cache[slot].set=*set;cache[slot].ox=ox;cache[slot].oy=oy;
-		light_grid_at(set,0,ox,oy,grid);
-		for(int j=0;j<LIGHT_ROWS;j++)for(int i=0;i<LIGHT_COLS;i++){
+		cache[slot].set=*set;cache[slot].ox=ox;cache[slot].oy=oy;memcpy(cache[slot].bounds,bounds,sizeof bounds);
+		light_grid_region_at(set,0,ox,oy,bounds[0],bounds[1],bounds[2],bounds[3],grid);
+		for(int j=bounds[1];j<=bounds[3];j++)for(int i=bounds[0];i<=bounds[2];i++){
 			const float *v=grid[j][i];
 			cache[slot].colours[j][i]=C2D_Color32((u32)(fminf(v[0],1)*255+.5f),
 			    (u32)(fminf(v[1],1)*255+.5f),(u32)(fminf(v[2],1)*255+.5f),255);
 		}
 	}
-	for(int j=0;j<LIGHT_ROWS-1;j++)for(int i=0;i<LIGHT_COLS-1;i++){
+	/* Uniform dark areas need one rectangle, not a mosaic of 8px quads.
+	   Merge only bit-identical colours: varying gradients keep their vertices. */
+	uint32_t covered[LIGHT_ROWS-1]={0};
+	for(int j=bounds[1];j<bounds[3];j++)for(int i=bounds[0];i<bounds[2];i++){
+		if(covered[j]&(1u<<i))continue;
 		const u32 *top=cache[slot].colours[j],*bottom=cache[slot].colours[j+1];
 		if((top[i]&top[i+1]&bottom[i]&bottom[i+1])==0xffffffffu)continue;
-		const float px=BASE_OX+g_camx+x+i*LIGHT_STEP,py=BASE_OY+g_camy+y+j*LIGHT_STEP;
-		if(draw_visible(px,py,LIGHT_STEP,LIGHT_STEP))
-			C2D_DrawRectangle(px,py,0,LIGHT_STEP,LIGHT_STEP,top[i],top[i+1],bottom[i],bottom[i+1]);
+		int w=1,h=1;
+		const u32 colour=top[i];
+		if(colour==top[i+1] && colour==bottom[i] && colour==bottom[i+1]){
+			while(i+w<bounds[2] && !(covered[j]&(1u<<(i+w))) && top[i+w+1]==colour && bottom[i+w+1]==colour)w++;
+			const uint32_t mask=w==32?UINT32_MAX:((1u<<w)-1)<<i;
+			while(j+h<bounds[3] && !(covered[j+h]&mask)){
+				int x=i;while(x<=i+w && cache[slot].colours[j+h+1][x]==colour)x++;
+				if(x<=i+w)break;
+				covered[j+h]|=mask;h++;
+			}
+			i+=w-1;
+		}
+		const int first=i-w+1;
+		const float px=BASE_OX+g_camx+x+first*LIGHT_STEP,py=BASE_OY+g_camy+y+j*LIGHT_STEP;
+		if(draw_visible(px,py,w*LIGHT_STEP,h*LIGHT_STEP))
+			C2D_DrawRectangle(px,py,0,w*LIGHT_STEP,h*LIGHT_STEP,top[first],top[first+w],cache[slot].colours[j+h][first],cache[slot].colours[j+h][first+w]);
 	}
 }
 
@@ -2013,8 +2057,9 @@ static void draw_world(const Game *g)
 			outside_ground(g, tr->from);
 			outside_over(tr->from);
 		} else {
-			for (int y = 0; y < ROWS; y++)
-				for (int x = 0; x < COLS; x++) draw_cell(tr->old, tr->old_edges, relief_ground(&tr->old_relief, tr->old[y][x], x, y), x, y, g->level, tr->old[y][x] == 6 ? game_torch_state(g, true, x, y) : 0, false, tr->old_relief.lower[y][x], tr->old_relief.rails[y][x], tr->old_relief.split_floor ? tr->old_relief.exact_outline || tr->old_relief.exact_lower : tr->old_lower ? tr->old_relief.exact_lower : tr->old_relief.exact_outline);
+			int bounds[4];draw_grid_bounds(TILE,COLS,ROWS,64,bounds);
+			for (int y = bounds[1]; y < bounds[3]; y++)
+				for (int x = bounds[0]; x < bounds[2]; x++) draw_cell(tr->old, tr->old_edges, relief_ground(&tr->old_relief, tr->old[y][x], x, y), x, y, g->level, tr->old[y][x] == 6 ? game_torch_state(g, true, x, y) : 0, false, tr->old_relief.lower[y][x], tr->old_relief.rails[y][x], tr->old_relief.split_floor ? tr->old_relief.exact_outline || tr->old_relief.exact_lower : tr->old_lower ? tr->old_relief.exact_lower : tr->old_relief.exact_outline);
 			draw_source_outline(g->level, &tr->old_relief, tr->old_edges, tr->old_lower);
 			draw_altar(g->level, &tr->old_relief, tr->old, tr->old_lower);
 			draw_interior_stairs(&tr->old_relief, g->level); draw_treasure_switch(&tr->old_relief, g->level);
@@ -2038,8 +2083,9 @@ static void draw_world(const Game *g)
 	if (g->outside) {
 		outside_ground(g, g->room);
 	} else {
-		for (int y = 0; y < ROWS; y++)
-			for (int x = 0; x < COLS; x++) draw_cell(g->tiles, g->edges, relief_ground(&g->relief, g->tiles[y][x], x, y), x, y, g->level, g->tiles[y][x] == 6 ? g->torch[y][x] : 0, (g->looted[g->cy * DUN_GRID + g->cx] & 2) != 0, g->relief.lower[y][x], g->relief.rails[y][x], g->relief.split_floor ? g->relief.exact_outline || g->relief.exact_lower : g->p.lower_floor ? g->relief.exact_lower : g->relief.exact_outline);
+		int bounds[4];draw_grid_bounds(TILE,COLS,ROWS,64,bounds);
+		for (int y = bounds[1]; y < bounds[3]; y++)
+			for (int x = bounds[0]; x < bounds[2]; x++) draw_cell(g->tiles, g->edges, relief_ground(&g->relief, g->tiles[y][x], x, y), x, y, g->level, g->tiles[y][x] == 6 ? g->torch[y][x] : 0, (g->looted[g->cy * DUN_GRID + g->cx] & 2) != 0, g->relief.lower[y][x], g->relief.rails[y][x], g->relief.split_floor ? g->relief.exact_outline || g->relief.exact_lower : g->p.lower_floor ? g->relief.exact_lower : g->relief.exact_outline);
 		draw_source_outline(g->level, &g->relief, g->edges, g->p.lower_floor);
 		draw_altar(g->level, &g->relief, g->tiles, g->p.lower_floor);
 		draw_interior_stairs(&g->relief, g->level); draw_treasure_switch(&g->relief, g->level);
@@ -3513,7 +3559,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v55.log");
+	memory_probe_begin(DATA_DIR "/memory-v56.log");
 	static Game game;
 	static Ui ui;
 	Users users;

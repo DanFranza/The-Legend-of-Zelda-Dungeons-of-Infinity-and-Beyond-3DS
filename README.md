@@ -4,6 +4,11 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v56 — Scrolling-room performance and pixel boundaries.** Hidden lighting
+vertices are no longer calculated, uniform light regions are merged, and
+room-edge sprites share the GPU masks’ screen-pixel boundaries. The continuous
+GameMaker camera is retained. [Measurements and validation](3ds/docs/FIDELITY-V56.md).
+
 **v55 — Horizontal lines and room-lighting seams.** Artificial scanlines are
 removed; the optional **Retro frame** keeps only the soft border. Large rooms
 share one lighting field so torches and Link’s lamp no longer stop at 256-pixel

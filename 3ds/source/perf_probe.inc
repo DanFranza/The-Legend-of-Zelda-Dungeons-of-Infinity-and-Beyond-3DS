@@ -24,7 +24,12 @@ static void perf_setup(Game *g,Ui *u)
  if(perf_frame%180==0){
   perf_stage=stage%8;
   const bool big=(perf_stage%4)>=2, crowded=(perf_stage%2)!=0;
-  game_begin(g,0,0,41);game_start_level(g,3,41);
+  game_begin(g,0,0,41);
+#ifdef DOI_PERF_LIT_PROBE
+  game_start_level(g,1,41);
+#else
+  game_start_level(g,3,41);
+#endif
   int wanted=1;
   if(big)for(int n=0;n<g->dun.nrooms;n++){const DunRoom *r=&g->dun.rooms[n];if(r->kind==ROOM_NORMAL && r->gw*r->gh>wanted)wanted=r->gw*r->gh;}
   int width=1,height=1;
@@ -73,7 +78,7 @@ static void seam_setup(Game *g,Ui *u)
   g->cx=g->cy=1;g->intro=g->fade=g->auto_t=0;g->dlg.active=false;g->name_show=false;
  }
  g->p.x=256+24*sinf(seam_frame*.013f);g->p.y=256+24*cosf(seam_frame*.017f);
- u->screen=SCR_PLAY;u->widescreen=(seam_frame/240)%2==0;u->crt=true;
+ u->screen=SCR_PLAY;u->widescreen=(seam_frame/240)%2==0;u->crt=(seam_frame/120)%2==0;
  seam_frame++;
 }
 static void seam_cells(const Game *g)

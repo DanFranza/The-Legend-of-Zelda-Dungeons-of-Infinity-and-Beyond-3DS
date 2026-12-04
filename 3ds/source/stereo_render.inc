@@ -23,6 +23,7 @@ static void cell_clip_apply(void)
 }
 static void depth_set(float depth)
 {
+ if(!g_eye){g_parallax=0;return;}
  const float shift=stereo_offset(g_eye,g_stereo_strength,depth,g_stereo_scale);
  if(shift==g_parallax)return;
  g_parallax=shift;
@@ -33,7 +34,10 @@ static bool draw_visible(float x,float y,float w,float h)
 {
  if(!g_composing)return true;
  const float left=w<0?x+w:x,right=w<0?x:x+w,top=h<0?y+h:y,bottom=h<0?y:y+h;
- const float sx=200-200/g_stereo_scale,sy=120-120/g_stereo_scale;
+ /* The viewport is shared by every tile and both eyes; avoid two divisions
+    for every visibility query in a scrolling room. */
+ static float scale=-1,sx,sy;
+ if(scale!=g_stereo_scale){scale=g_stereo_scale;sx=200-200/scale;sy=120-120/scale;}
  if(right<sx || left>400-sx || bottom<sy || top>240-sy)return false;
  return !g_cell_clip || !(right<g_clip_x+g_parallax || left>g_clip_x+g_parallax+ROOM_W || bottom<g_clip_y || top>g_clip_y+ROOM_H);
 }

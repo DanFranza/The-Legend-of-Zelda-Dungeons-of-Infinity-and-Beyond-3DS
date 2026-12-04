@@ -2,6 +2,10 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v56 reduces work outside the moving camera and aligns room-edge sprites with
+integer GPU masks. See [the v56 report](docs/FIDELITY-V56.md) for measurements
+and remaining physical-console validation.
+
 v55 removes artificial horizontal scanlines and shares lighting across the
 storage cells of each large room. The optional Retro frame keeps the border.
 See [the v55 report](docs/FIDELITY-V55.md) for reproduction and validation.
