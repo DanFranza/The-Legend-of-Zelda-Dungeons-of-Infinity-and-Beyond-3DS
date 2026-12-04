@@ -8,6 +8,7 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 vertices are no longer calculated, uniform light regions are merged, and
 room-edge sprites share the GPU masks’ screen-pixel boundaries. The continuous
 GameMaker camera is retained. [Measurements and validation](3ds/docs/FIDELITY-V56.md).
+[Download CIA](doi3ds.cia), [3DSX](doi3ds.3dsx), [FBI QR code](QR-FBI-Zelda-DOI-v56.png).
 
 **v55 — Horizontal lines and room-lighting seams.** Artificial scanlines are
 removed; the optional **Retro frame** keeps only the soft border. Large rooms
