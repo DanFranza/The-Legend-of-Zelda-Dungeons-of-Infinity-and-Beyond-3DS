@@ -37,7 +37,7 @@ typedef enum { FRONT_NONE, FRONT_START, FRONT_CONTINUE, FRONT_QUIT, FRONT_TITLE,
 /* Bits of Front.out: what the caller should write. */
 enum { FRONT_USERS_DIRTY = 1, FRONT_DELETE_SAVE = 2 };
 
-typedef struct { int sfx, music; bool crt; Bindings keys; bool widescreen; } FrontSettings;
+typedef struct { int sfx, music; bool crt; Bindings keys; bool widescreen; bool fixed_camera; } FrontSettings;
 
 typedef struct { int pos, end, dir; bool rebound; } FrontAxis;
 
@@ -90,7 +90,8 @@ int front_selector_frame(const Front *f);
 /* Texts of the Stats window and Settings window. */
 const char *front_stat_label(int i);
 void front_stat_value(const User *u, int i, char out[16]);
-void front_setting_value(const FrontSettings *s, int i, char out[8]);
+#define FRONT_SETTING_VALUE_SIZE 16
+void front_setting_value(const FrontSettings *s, int i, char out[FRONT_SETTING_VALUE_SIZE]);
 /* Challenge (0..6) names and the hover text under the cursor. */
 const char *front_challenge_hint(int i);
 /* The text at the right of a row, empty for none: the preset and level of Start Game, the value of a challenge, a control's button. */

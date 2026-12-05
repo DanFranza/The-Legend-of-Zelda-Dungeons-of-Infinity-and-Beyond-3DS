@@ -8,7 +8,8 @@
 #define SETTINGS_MAGIC 0x53494F44u /* "DOIS" */
 #define SETTINGS_BASE 8 /* magic, the volumes, the screen effect and display mode */
 #define SETTINGS_OLD 5 /* the controls before Map, Strafe and HUD: one byte each, in the order sword, action, item, cycle, inventory */
-#define SETTINGS_SIZE (SETTINGS_BASE + 2 * CV_COUNT) /* then one 16-bit button mask for each control, low byte first */
+#define SETTINGS_KEYS_SIZE (SETTINGS_BASE + 2 * CV_COUNT) /* then one 16-bit button mask for each control, low byte first */
+#define SETTINGS_SIZE (SETTINGS_KEYS_SIZE + 1) /* camera preference appended after the existing masks */
 
 void ui_init(Ui *u, uint8_t saves)
 {
@@ -216,10 +217,10 @@ static UiAction title(Ui *u, uint32_t pressed)
 
 static UiAction front(Ui *u, uint32_t pressed)
 {
-	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen };
+	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen, u->fixed_camera };
 	const FrontAction a = front_step(&u->front, &u->users, &st, pressed, u->held);
 	u->sfx_vol = st.sfx; u->music_vol = st.music; u->crt = st.crt; u->keys = st.keys;
-	u->widescreen = st.widescreen;
+	u->widescreen = st.widescreen; u->fixed_camera = st.fixed_camera;
 	switch (a) {
 	case FRONT_START: u->slot = u->front.slot; u->screen = SCR_PLAY; return ACT_NEW_GAME;
 	case FRONT_CONTINUE: u->slot = u->front.slot; u->screen = SCR_PLAY; return ACT_CONTINUE;
@@ -278,9 +279,9 @@ static UiAction options(Ui *u, uint32_t pressed)
 	if (pressed & UI_UP) move(u, OPT_COUNT, -1);
 	if (pressed & UI_DOWN) move(u, OPT_COUNT, 1);
 	int delta = (pressed & UI_RIGHT) ? 1 : (pressed & UI_LEFT) ? -1 : 0;
-	if (u->cursor == OPT_CRT || u->cursor == OPT_DISPLAY) {
+	if (u->cursor == OPT_CRT || u->cursor == OPT_DISPLAY || u->cursor == OPT_CAMERA) {
 		if (!delta && !(pressed & UI_OK)) return ACT_NONE;
-		bool *enabled = u->cursor == OPT_CRT ? &u->crt : &u->widescreen;
+		bool *enabled = u->cursor == OPT_CRT ? &u->crt : u->cursor == OPT_DISPLAY ? &u->widescreen : &u->fixed_camera;
 		*enabled = !*enabled;
 		return ACT_VOLUME;
 	}
@@ -585,18 +586,20 @@ bool ui_settings_load(Ui *u, const char *path)
 	uint32_t magic;
 	memcpy(&magic, raw, 4);
 	/* A file of 8 bytes is from before the controls could be remapped: it keeps the default buttons. */
-	if ((n != SETTINGS_BASE && n != SETTINGS_BASE + SETTINGS_OLD && n != SETTINGS_SIZE) || magic != SETTINGS_MAGIC || raw[4] > VOLUME_MAX || raw[5] > VOLUME_MAX || raw[6] > 2 || raw[7] > 1) return false;
+	if ((n != SETTINGS_BASE && n != SETTINGS_BASE + SETTINGS_OLD && n != SETTINGS_KEYS_SIZE && n != SETTINGS_SIZE) || magic != SETTINGS_MAGIC || raw[4] > VOLUME_MAX || raw[5] > VOLUME_MAX || raw[6] > 2 || raw[7] > 1 ||
+	    (n == SETTINGS_SIZE && raw[SETTINGS_KEYS_SIZE] > 1)) return false;
 	Bindings keys;
 	controls_defaults(&keys);
 	if (n == SETTINGS_BASE + SETTINGS_OLD) {
 		if (!controls_migrate(&keys, raw + SETTINGS_BASE)) return false;
-	} else if (n == SETTINGS_SIZE) {
+	} else if (n == SETTINGS_KEYS_SIZE || n == SETTINGS_SIZE) {
 		for (int v = 0; v < CV_COUNT; v++) keys.mask[v] = (uint16_t)(raw[SETTINGS_BASE + 2 * v] | raw[SETTINGS_BASE + 2 * v + 1] << 8);
 		if (!controls_valid(&keys)) return false;
 	}
 	u->sfx_vol = raw[4]; u->music_vol = raw[5];
 	u->crt = raw[6] != 1; /* 0 is a file from before the overlay existed: default on */
 	u->widescreen = raw[7] != 0;
+	u->fixed_camera = n == SETTINGS_SIZE && raw[SETTINGS_KEYS_SIZE] != 0;
 	u->keys = keys;
 	return true;
 }
@@ -608,6 +611,7 @@ bool ui_settings_save(const Ui *u, const char *path)
 	memcpy(raw, &magic, 4);
 	raw[4] = (uint8_t)u->sfx_vol; raw[5] = (uint8_t)u->music_vol; raw[6] = u->crt ? 2 : 1;
 	raw[7] = u->widescreen ? 1 : 0;
+	raw[SETTINGS_KEYS_SIZE] = u->fixed_camera ? 1 : 0;
 	for (int v = 0; v < CV_COUNT; v++) {
 		raw[SETTINGS_BASE + 2 * v] = (uint8_t)(u->keys.mask[v] & 0xFF);
 		raw[SETTINGS_BASE + 2 * v + 1] = (uint8_t)(u->keys.mask[v] >> 8);

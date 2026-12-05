@@ -4,6 +4,13 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v58 — Selectable camera.** Choose **Camera → Fixed screens** in the start
+settings or **Pause → Options** to compare the moving camera with a single
+fixed cell. The full room height stays visible with natural proportions and
+black borders. **Follow** restores continuous tracking. This is a comparison
+option; remaining lines on physical hardware have not all been explained.
+[Validation and limits](3ds/docs/FIDELITY-V58.md). [CIA](doi3ds.cia), [3DSX](doi3ds.3dsx).
+
 **v57 — One-pixel room seams and chest interaction.** Adjacent cell masks
 now project each shared edge identically. A chest already in front of Link
 is opened before held movement can turn him away, matching GameMaker input

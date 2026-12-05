@@ -28,7 +28,7 @@ enum { PAUSE_RESUME, PAUSE_ARCADE, PAUSE_OPTIONS, PAUSE_TITLE, PAUSE_COUNT };
 /* The Save Tent's question, "Take a break? Save and quit?": the cursor starts on No. */
 enum { TENT_NO, TENT_YES, TENT_COUNT };
 enum { ARC_SLOT, ARC_CLAW, ARC_BACK, ARC_COUNT };
-enum { OPT_SFX, OPT_MUSIC, OPT_CRT, OPT_DISPLAY, OPT_BACK, OPT_COUNT };
+enum { OPT_SFX, OPT_MUSIC, OPT_CRT, OPT_DISPLAY, OPT_CAMERA, OPT_BACK, OPT_COUNT };
 #define VOLUME_MAX 10
 #define ENDING_HOLD_TICKS 1000
 #define ENDING_FADE_TICKS 100
@@ -46,8 +46,9 @@ typedef struct {
 	Users users;
 	uint8_t saves; /* bit i: user i has a save */
 	int slot; /* the user playing or being handled */
-	bool crt; /* scanline and vignette overlay on the playfield */
+	bool crt; /* soft retro border on the playfield */
 	bool widescreen; /* wider room camera, uniform scale into a 400 x 225 viewport */
+	bool fixed_camera; /* fixed storage screens instead of continuous room follow */
 	Bindings keys; /* the remapped gameplay buttons */
 	uint32_t held; /* UI_* buttons held this frame; the claw is steered with them */
 	bool arcade_from_village; /* return directly to the room when leaving a cabinet */

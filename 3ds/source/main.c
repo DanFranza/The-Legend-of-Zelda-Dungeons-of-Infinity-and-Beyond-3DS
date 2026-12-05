@@ -2305,7 +2305,10 @@ static void draw_link_sheet(unsigned page)
 
 static void dim_top(u32 alpha)
 {
-	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, alpha));
+	/* Fixed screens can be smaller than 1:1. Cover the full viewport even
+	   while a death/revival overlay is drawn before the view is reset. */
+	const float inv=scene_camera.fixed_camera && scene_camera.view.scale<1?1/scene_camera.view.scale:1;
+	C2D_DrawRectSolid(200-200*inv,120-120*inv,0,TOP_W*inv,TOP_H*inv,C2D_Color32(0,0,0,alpha));
 }
 
 /* Optional retro frame: soft rim and rounded corners, without artificial
@@ -2899,7 +2902,7 @@ static void front_window(const Ui *u, int menu, float x, bool side)
 	menu_window(x, FV_Y + FRONT_TITLE_Y, (float)w, FRONT_TITLE_H, active);
 	menu_window(x, FV_Y + FRONT_LIST_Y, (float)w, FRONT_LIST_H, active);
 	menu_text(x + w / 2.0f, FV_Y + FRONT_TITLE_Y + 8, 1, front_title(f, &u->users, side), active);
-	const FrontSettings fs = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen };
+	const FrontSettings fs = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen, u->fixed_camera };
 	for (int i = 0; i < front_count(menu); i++) {
 		const float ry = (float)(FV_Y + front_row_y(menu, i));
 		char value[24];
@@ -2960,7 +2963,7 @@ static void front_window(const Ui *u, int menu, float x, bool side)
 	} else if (menu == FM_SETTINGS) {
 		const FrontSettings st = fs;
 		for (int i = 1; i < front_count(FM_SETTINGS); i++) {
-			char v[8];
+			char v[FRONT_SETTING_VALUE_SIZE];
 			front_setting_value(&st, i, v);
 			menu_text(x + 104, (float)(FV_Y + front_row_y(FM_SETTINGS, i)), 0, v, true);
 		}
@@ -3072,20 +3075,21 @@ static void draw_menu(const Ui *u, const Game *g, const char *notice)
 		break;
 	}
 	case SCR_OPTIONS: {
-		text(60, 20, 0.9f, WHITE, "Options");
-		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "Retro frame", "Display", "Back" };
+		text(60, 10, 0.9f, WHITE, "Options");
+		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "Retro frame", "Display", "Camera", "Back" };
 		for (int i = 0; i < OPT_COUNT; i++) {
 			u32 c = i == u->cursor ? GOLD : WHITE;
-			const int y = 50 + i * 32;
+			const int y = 40 + i * 30;
 			text(40, y, 0.7f, c, "%s%s", i == u->cursor ? "> " : "  ", names[i]);
 			if (i == OPT_BACK) continue;
 			if (i == OPT_CRT) { text(60, y + 14, 0.5f, u->crt ? GOLD : GREY, "%s (top screen)", u->crt ? "On" : "Off"); continue; }
 			if (i == OPT_DISPLAY) { text(60, y + 14, 0.5f, GOLD, "%s", u->widescreen ? "16:9 (natural proportions)" : "Native (square pixels)"); continue; }
+			if (i == OPT_CAMERA) { text(60, y + 14, 0.5f, GOLD, "%s", u->fixed_camera ? "Fixed screens (full cell)" : "Follow large rooms"); continue; }
 			int v = i == OPT_SFX ? u->sfx_vol : u->music_vol;
 			for (int k = 0; k < VOLUME_MAX; k++)
 				C2D_DrawRectSolid(60 + k * 20, y + 22, 0, 16, 6, k < v ? c : C2D_Color32(60, 60, 80, 255));
 		}
-		text(16, 210, 0.45f, GREY, "Left/Right: change   B: back");
+		text(16, 226, 0.45f, GREY, "Left/Right: change   B: back");
 		break;
 	}
 	case SCR_ARCADE: {
@@ -3559,7 +3563,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v57.log");
+	memory_probe_begin(DATA_DIR "/memory-v58.log");
 	static Game game;
 	static Ui ui;
 	Users users;
@@ -3996,7 +4000,7 @@ int main(void)
 		} else {
 			/* Uniform scaling preserves sprite proportions; the camera widens
 			   the field of view. The physical top screen is 5:3. */
-			if (ui.widescreen) {
+			if (ui.widescreen || scene_camera.fixed_camera) {
 				C3D_Mtx view;
 				Mtx_Identity(&view);
 				view.r[0].x = view.r[1].y = scene_camera.view.scale;
@@ -4023,7 +4027,7 @@ int main(void)
 			const float viewport_y=BASE_OY+(VIEW_H-scene_camera.view.h)*.5f;
 			g_camx=game.cx*ROOM_W-scene_camera.view.x+(VIEW_W-scene_camera.view.w)*.5f;
 			g_camy=game.cy*ROOM_H-scene_camera.view.y+(VIEW_H-scene_camera.view.h)*.5f;
-			if(game.outside || game.level<=0){
+			if(scene_camera.fixed_camera || game.outside || game.level<=0){
 				g_camx=(VIEW_W-scene_camera.view.w)*.5f-scene_camera.view.x;
 				g_camy=(VIEW_H-scene_camera.view.h)*.5f-scene_camera.view.y;
 			}
@@ -4079,7 +4083,9 @@ int main(void)
 #ifdef DOI_SEAM_PROBE
 			text(2,2,.4f,WHITE,"%s %s",ui.widescreen?"Wide":"Native",stereo?"3D":"2D");
 #endif
-			if(ui.crt)crt_overlay(ui.widescreen?400:VIEW_W,ui.widescreen?225:VIEW_H);
+			const float screen_w=scene_camera.fixed_camera?scene_camera.view.w*scene_camera.view.scale:(ui.widescreen?400:VIEW_W);
+			const float screen_h=scene_camera.fixed_camera?scene_camera.view.h*scene_camera.view.scale:(ui.widescreen?225:VIEW_H);
+			if(ui.crt)crt_overlay(screen_w,screen_h);
 			draw_level_name(&game);
 			draw_dialogue(&game.dlg);
 			if (ui.screen == SCR_MAP) draw_map(&game, &ui);
@@ -4091,10 +4097,16 @@ int main(void)
 			if (game.final_gate_tick) for (int i = 0; i < 3; i++) {
 				const int hit = game.final_gate_tick - FINAL_GATE_FIRST_ATTACK - i * FINAL_GATE_ATTACK_GAP - FINAL_GATE_FLIGHT;
 				if (hit >= 0 && hit < 40)
-					C2D_DrawRectSolid(ui.widescreen?0:BASE_OX,ui.widescreen?7.5f:BASE_OY,0,ui.widescreen?400:VIEW_W,ui.widescreen?225:VIEW_H,C2D_Color32(255,255,255,(20-abs(hit-20))*9));
+					C2D_DrawRectSolid((TOP_W-screen_w)*.5f,(TOP_H-screen_h)*.5f,0,screen_w,screen_h,C2D_Color32(255,255,255,(20-abs(hit-20))*9));
 			}
 			C2D_ViewReset();
-			if (ui.widescreen) {
+			if(scene_camera.fixed_camera){
+				const float left=(TOP_W-screen_w)*.5f,top=(TOP_H-screen_h)*.5f;
+				C2D_DrawRectSolid(0,0,0,left,TOP_H,C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(TOP_W-left,0,0,left,TOP_H,C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(0,0,0,TOP_W,top,C2D_Color32(0,0,0,255));
+				C2D_DrawRectSolid(0,TOP_H-top,0,TOP_W,top,C2D_Color32(0,0,0,255));
+			}else if (ui.widescreen) {
 				const float bar = (TOP_H - TOP_W * 9.0f / 16) * .5f;
 				C2D_DrawRectSolid(0, 0, 0, TOP_W, bar, C2D_Color32(0,0,0,255));
 				C2D_DrawRectSolid(0, TOP_H - bar, 0, TOP_W, bar, C2D_Color32(0,0,0,255));

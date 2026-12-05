@@ -3,6 +3,8 @@
 #include "game.h"
 typedef struct { float x,y,w,h,scale; int room; } CameraView;
 CameraView camera_view(const Game *g,bool wide);
+/* Presentation-only single-screen view. Never used by movement or saves. */
+CameraView camera_fixed_view(const Game *g,bool wide);
 CameraView camera_blend(CameraView from,CameraView to,float t);
 bool camera_scissor(float x,float y,float w,float h,float scale,int out[4]);
 /* Native view relative to the active storage cell, for engine queries. */

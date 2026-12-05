@@ -2,6 +2,12 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v58 adds **Camera → Fixed screens** before play and in **Pause → Options**.
+It draws the current cell directly; **Follow** restores the continuous camera.
+The preference is saved. The complete 256-pixel dungeon height remains visible
+with uniform scaling and black borders. Use both modes in the same room to
+compare remaining lines. See [the v58 report](docs/FIDELITY-V58.md).
+
 v57 fixes a reproduced one-pixel gap/overlap between room masks and processes
 reachable chest interactions before turning or walking. See [the v57 report](docs/FIDELITY-V57.md).
 

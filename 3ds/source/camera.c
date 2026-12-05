@@ -39,6 +39,13 @@ CameraView camera_view(const Game *g,bool wide)
 	return c;
 }
 
+CameraView camera_fixed_view(const Game *g,bool wide)
+{
+	const float height=g->outside || g->level<=0?VIEW_H:ROOM_H;
+	return (CameraView){.x=0,.y=0,.w=ROOM_W,.h=height,
+	    .scale=(wide?225.0f:VIEW_H)/height,.room=-1};
+}
+
 CameraView camera_blend(CameraView from,CameraView to,float t)
 {
 	t=fmaxf(0,fminf(1,t));

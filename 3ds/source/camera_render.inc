@@ -5,7 +5,7 @@ static struct {
 	Game cells[8];
 	bool used[8],valid,was_transition;
 	int level,room,template_index,transform,cx,cy;
-	bool tent,outside;
+	bool tent,outside,fixed_camera;
 	uint32_t seed,revision;
 	CameraView view,previous,from,to;
 	LightSet lights[2];int light_rooms[2],nlight_rooms;unsigned light_tick;
@@ -25,6 +25,17 @@ static uint32_t camera_revision(const Game *g)
 
 static void camera_prepare(const Game *g,const Ui *u)
 {
+	/* The legacy comparison draws the live cell directly. Do not construct
+	   neighbouring scenes or advance gameplay to change presentation mode.
+	   Finish an existing fixed-screen door scroll before switching back. */
+	if(u->fixed_camera || (scene_camera.fixed_camera && g->trans.active)){
+		scene_camera.fixed_camera=true;scene_camera.valid=false;
+		memset(scene_camera.used,0,sizeof scene_camera.used);
+		scene_camera.view=camera_fixed_view(g,u->widescreen);
+		scene_camera.previous=scene_camera.view;scene_camera.was_transition=false;
+		scene_camera.outside=g->outside;return;
+	}
+	scene_camera.fixed_camera=false;
 	const CameraView target=camera_view(g,u->widescreen);
 	if(g->outside){
 		if(!scene_camera.outside){scene_camera.previous=target;scene_camera.was_transition=false;}
@@ -130,6 +141,14 @@ static void draw_camera_world(const Game *g)
 	}
 	if(!scene_camera.valid){
 		g_camx=(VIEW_W-c.w)*.5f-c.x;g_camy=(VIEW_H-c.h)*.5f-c.y;
+		if(scene_camera.fixed_camera){
+			/* One viewport mask, independent of depth: bypass the assembly
+			   and per-cell scissors being compared in this diagnostic mode. */
+			int clip[4];
+			if(camera_scissor(BASE_OX+g_camx,BASE_OY+g_camy,c.w,c.h,c.scale,clip)){
+				C2D_Flush();C3D_SetScissor(GPU_SCISSOR_NORMAL,clip[0],clip[1],clip[2],clip[3]);
+			}
+		}
 		draw_world(g);
 	}
 	else {
@@ -164,13 +183,17 @@ static void draw_camera_world(const Game *g)
 	C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);g_clip_valid=false;
 	g_camx=g_camy=g_shx=g_shy=0;g_preview=g_composing=false;
 	/* Screen overlays belong to the viewport, never to an individual cell. */
-	if(scene_camera.valid){
+	if(scene_camera.valid || scene_camera.fixed_camera){
 		if(g->boss.alive){
-			C2D_DrawRectSolid(BASE_OX+68,BASE_OY+(VIEW_H-c.h)*.5f+4,0,120,5,C2D_Color32(40,0,0,220));
-			C2D_DrawRectSolid(BASE_OX+68,BASE_OY+(VIEW_H-c.h)*.5f+4,0,120*game_boss_health(g),5,C2D_Color32(220,40,40,255));
+			/* The direct world has already faded. Match a bar drawn before
+			   that black overlay by attenuating its RGB, keeping its alpha. */
+			const float shade=scene_camera.fixed_camera?
+			    (1-fmaxf(0,fminf(1,g->fade)))*(1-g->stair_arrival/24.0f):1;
+			C2D_DrawRectSolid(BASE_OX+68,BASE_OY+(VIEW_H-c.h)*.5f+4,0,120,5,C2D_Color32(40*shade,0,0,220));
+			C2D_DrawRectSolid(BASE_OX+68,BASE_OY+(VIEW_H-c.h)*.5f+4,0,120*game_boss_health(g),5,C2D_Color32(220*shade,40*shade,40*shade,255));
 		}
 		const float x=BASE_OX+(VIEW_W-c.w)*.5f;
-		if(g->fade>0)C2D_DrawRectSolid(x,BASE_OY+(VIEW_H-c.h)*.5f,0,c.w,c.h,C2D_Color32(0,0,0,255*fminf(1,g->fade)));
-		if(g->stair_arrival)C2D_DrawRectSolid(x,BASE_OY+(VIEW_H-c.h)*.5f,0,c.w,c.h,C2D_Color32(0,0,0,255*g->stair_arrival/24));
+		if(scene_camera.valid && g->fade>0)C2D_DrawRectSolid(x,BASE_OY+(VIEW_H-c.h)*.5f,0,c.w,c.h,C2D_Color32(0,0,0,255*fminf(1,g->fade)));
+		if(scene_camera.valid && g->stair_arrival)C2D_DrawRectSolid(x,BASE_OY+(VIEW_H-c.h)*.5f,0,c.w,c.h,C2D_Color32(0,0,0,255*g->stair_arrival/24));
 	}
 }
