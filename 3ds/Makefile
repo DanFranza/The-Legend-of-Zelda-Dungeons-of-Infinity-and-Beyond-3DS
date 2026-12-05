@@ -28,6 +28,7 @@ include $(DEVKITARM)/3ds_rules
 APP_TITLE := Dungeons of Infinity
 APP_DESCRIPTION := Nintendo 3DS port
 APP_AUTHOR := DOI 3DS port
+ICON := icon.png
 # ICON is the filename of the icon (.png), relative to the project folder.
 #   If not set, it attempts to use one of the following (in this order):
 #     - <Project name>.png
@@ -205,6 +206,9 @@ $(OUTPUT).elf	:	$(OFILES)
 
 # smdhtool's default flags describe a 2D application. Keep the 3D capability
 # in the reproducible icon build, for both the embedded 3DSX and the CIA icon.
+$(APP_ICON): $(TOPDIR)/tools/build_home_icon.py $(TOPDIR)/gfx/generated_dungeon/sTriforce_0.png
+	@python3 "$(TOPDIR)/tools/build_home_icon.py"
+
 $(OUTPUT).smdh: $(APP_ICON) $(TOPDIR)/tools/enable_smdh_3d.py $(MAKEFILE_LIST)
 	@smdhtool --create "$(APP_TITLE)" "$(APP_DESCRIPTION)" "$(APP_AUTHOR)" "$(APP_ICON)" "$@"
 	@python3 "$(TOPDIR)/tools/enable_smdh_3d.py" "$@"

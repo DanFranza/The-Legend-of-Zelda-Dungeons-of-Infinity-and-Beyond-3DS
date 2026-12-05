@@ -4,6 +4,11 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v59 — Triforce HOME Menu icon.** The original game's golden Triforce replaces
+the generic compilation icon in the CIA and Homebrew Launcher. Gameplay is
+unchanged from v58. [CIA](doi3ds.cia), [3DSX](doi3ds.3dsx),
+[FBI QR code](QR-FBI-Zelda-DOI-v59.png).
+
 **v58 — Selectable camera.** Choose **Camera → Fixed screens** in the start
 settings or **Pause → Options** to compare the moving camera with a single
 fixed cell. The full room height stays visible with natural proportions and

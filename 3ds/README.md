@@ -2,6 +2,11 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v59 replaces the generic application icon with the game's original golden
+Triforce. The build uses `icon.png`, reproducible with
+`python3 tools/build_home_icon.py`. Both SMDH icon sizes are supplied for HOME
+Menu and Homebrew Launcher; gameplay remains v58.
+
 v58 adds **Camera → Fixed screens** before play and in **Pause → Options**.
 It draws the current cell directly; **Follow** restores the continuous camera.
 The preference is saved. The complete 256-pixel dungeon height remains visible
