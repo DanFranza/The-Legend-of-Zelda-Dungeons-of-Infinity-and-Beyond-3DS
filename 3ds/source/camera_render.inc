@@ -18,7 +18,7 @@ static uint32_t camera_revision(const Game *g)
 	HASH_FIELD(opened);HASH_FIELD(looted);HASH_FIELD(unlocked_doors);HASH_FIELD(secret_room_taken);
 	HASH_FIELD(crystal_blue);HASH_FIELD(fixed_chest_open);HASH_FIELD(sold);HASH_FIELD(torch_on);
 	HASH_FIELD(key_chest_open);HASH_FIELD(altar_looted);HASH_FIELD(kinstone_taken);
-	HASH_FIELD(ground_rewards);HASH_FIELD(chicken_eggs);HASH_FIELD(p.quest);HASH_FIELD(opt);HASH_FIELD(challenges);
+	HASH_FIELD(room_runtime.generation);HASH_FIELD(room_runtime.revision);HASH_FIELD(ground_rewards);HASH_FIELD(chicken_eggs);HASH_FIELD(p.quest);HASH_FIELD(opt);HASH_FIELD(challenges);
 #undef HASH_FIELD
 	return h;
 }
@@ -67,10 +67,11 @@ static void camera_prepare(const Game *g,const Ui *u)
 		if(fresh)for(int i=0;i<8;i++)if(!scene_camera.used[i]){slot=i;break;}
 		if(slot<0)continue;
 		Game *s=&scene_camera.cells[slot];
-		if(cx==g->cx && cy==g->cy)*s=*g;
+		if(cx==g->cx && cy==g->cy)game_scene_copy(s,g);
 		else if(fresh || revision!=scene_camera.revision){
 			if(!game_view_cell(g,cx,cy,s))continue;
 		}
+		if(cx!=g->cx || cy!=g->cy)game_scene_actors(g,s);
 		s->trans.active=false;s->fade=0;s->stair_arrival=0;s->shake_ticks=0;
 		s->p=g->p;s->p.x+=(g->cx-cx)*ROOM_W;s->p.y+=(g->cy-cy)*ROOM_H;
 		scene_camera.used[slot]=true;
@@ -80,6 +81,7 @@ static void camera_prepare(const Game *g,const Ui *u)
 	   cell clips its own fragment of the sprite, avoiding seam cut-offs. */
 	for(int i=0;i<8;i++)if(scene_camera.used[i]){
 		Game *s=&scene_camera.cells[i];
+		memcpy(s->jails,g->jails,sizeof g->jails);
 		s->flick[0]=g->flick[0]; /* one lamp flicker across the entire room */
 		s->p=g->p;s->p.x+=(g->cx-s->cx)*ROOM_W;s->p.y+=(g->cy-s->cy)*ROOM_H;
 		s->stair_dir=g->stair_dir;s->stair_origin=g->stair_origin;s->stair_lower=g->stair_lower;

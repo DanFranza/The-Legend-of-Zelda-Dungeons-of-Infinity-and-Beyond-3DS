@@ -212,7 +212,8 @@ void prison_step(Game *g)
 	if(g->outside || g->tent || g->level!=3)return;
 	for(int i=0;i<g->njails;i++){
 		PrisonJail *j=&g->jails[i];RtRect q;
-		if(!prison_rect(g,i,&q))continue;
+		if(j->room!=g->dun.map[g->cy][g->cx])continue;
+		q=j->rect;q.x+=(j->cell%DUN_GRID-g->cx)*ROOM_W;q.y+=(j->cell/DUN_GRID-g->cy)*ROOM_H;
 		if(j->unlock_ticks && !--j->unlock_ticks)j->opened=1;
 		if(j->type)continue;
 		if(g->dlg.active && g->prison_talking==i+1){j->frame=j->id==10;j->image=j->frame;continue;}

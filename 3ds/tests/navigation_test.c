@@ -19,7 +19,7 @@ static bool free_at(float x,float feet,bool lower)
 
 static void calm(void)
 {
-	for(int i=0;i<MAX_ENEMIES;i++)g.enemies[i].alive=false;
+	for(unsigned i=0;i<sizeof g.enemies/sizeof *g.enemies;i++)g.enemies[i].alive=false;
 	memset(g.pickups,0,sizeof g.pickups);memset(g.shots,0,sizeof g.shots);
 	g.boss=(Boss){0};g.intro=g.fade=g.auto_t=g.fall_timer=g.stair_dir=0;
 	g.trans.active=g.dlg.active=false;g.p.state=PS_FREE;g.p.carry=false;
@@ -43,6 +43,7 @@ static void island_regression(void)
 	g.key_x=g.key_y=g.key_pot_x=g.key_pot_y=g.switch_x=g.switch_y=-1;
 	g.p.keys=2;
 	CHECK(!game_routes_valid(&g));CHECK(game_repair_routes(&g));CHECK(game_routes_valid(&g));
+	CHECK(game_finalize_routes(&g));
 	CHECK(g.edges[SIDE_TOP].tile[0]==8 && g.p.keys==2);
 	int holes=0;for(int y=1;y<ROWS-1;y++)for(int x=1;x<COLS-1;x++)holes+=g.tiles[y][x]==TILE_HOLE;
 	CHECK(holes>24); /* A path is repaired, rather than deleting every pit. */
@@ -56,6 +57,7 @@ static void island_regression(void)
 	g.edges[SIDE_RIGHT]=(DunSide){.kind=DUN_DOORS,.n=1,.pos={120}};
 	for(int y=0;y<ROWS;y++)g.relief.lower[y][COLS/2]=15;
 	CHECK(!game_repair_routes(&g));CHECK(g.relief.lower[ROWS/2][COLS/2]==15);
+	CHECK(!game_finalize_routes(&g));CHECK(g.relief.lower[ROWS/2][COLS/2]==15 && g.p.keys==2);
 	/* An invisible lower wall and an upper railing have independent masks. */
 	g.relief=(RoomRelief){.has_solids=true,.has_rails=true};
 	g.relief.solid[1][10][10]=1;
@@ -94,8 +96,21 @@ static void replay_doors(void)
 			g=scene;const float across=e->pos[slot]+offset*7.75f;const bool lower=e->lower[slot];
 			/* Test the passage after its story gate has been solved. The
 			   dedicated final-gate tests cover its pendant requirement. */
-			if(g.level==DUN_LEVELS)g.looted[g.cy*DUN_GRID+g.cx]|=LOOTED_FINAL_GATE;
-			for(int s=0;s<4;s++)for(int k=0;k<g.edges[s].n;k++)g.edges[s].tile[k]=0;
+			bool completion_changed=false;
+			if(g.level==DUN_LEVELS && !(g.looted[g.cy*DUN_GRID+g.cx]&LOOTED_FINAL_GATE)){
+				g.looted[g.cy*DUN_GRID+g.cx]|=LOOTED_FINAL_GATE;completion_changed=true;
+			}
+			/* Exercise ordinary key locks with their real interaction. Switch
+			   and boss gates are opened through their persistent completion
+			   state, rather than overwriting every runtime door panel. */
+			g.p.keys=MAX_KEYS;
+			const int room=g.dun.map[g.cy][g.cx];
+			const DunRoom *r=&g.dun.rooms[room];
+			if(r->special==3 && !(g.looted[r->gy*DUN_GRID+r->gx]&2)){
+				g.looted[r->gy*DUN_GRID+r->gx]|=2;completion_changed=true;
+			}
+			if(room==g.dun.boss_room && !g.boss_dead){g.boss_dead=true;completion_changed=true;}
+			if(completion_changed){game_rebuild(&g);calm();g.p.keys=MAX_KEYS;}
 			bool found=false;
 			for(int depth=64;depth>=28;depth-=4){
 				g.p.x=side==SIDE_LEFT?depth:side==SIDE_RIGHT?ROOM_W-depth:across;
@@ -103,7 +118,17 @@ static void replay_doors(void)
 				g.p.lower_floor=lower;
 				if(free_at(g.p.x,g.p.y+LINK_ORIGIN_Y,lower)){found=true;break;}
 			}
-			if(!found){skipped++;continue;}doors++;
+			if(!found){
+				/* An offset may lie behind the wall beside a narrow doorway.
+				   The doorway itself still requires a usable approach. */
+				skipped++;
+				for(int depth=20;depth<=128;depth+=4){
+					g.p.x=side==SIDE_LEFT?depth:side==SIDE_RIGHT?ROOM_W-depth:e->pos[slot];
+					g.p.y=(side==SIDE_TOP?depth:side==SIDE_BOTTOM?ROOM_H-depth:e->pos[slot]+6)-LINK_ORIGIN_Y;
+					if(free_at(g.p.x,g.p.y+LINK_ORIGIN_Y,lower)){found=true;break;}
+				}
+			}
+			CHECK(found);if(!found)continue;doors++;
 			for(int t=0;t<140 && !g.trans.active;t++)tick(key[side]);
 			CHECK(g.trans.active && g.cx==nx && g.cy==ny);
 			for(int t=0;t<100 && (g.trans.active || g.auto_t);t++)tick(0);
@@ -132,6 +157,6 @@ int main(int argc,char **argv)
 	/* Source room models permit the two vertical stair orientations.
 	   game_test.c separately covers the four engine orientations. */
 	CHECK((orientations&5)==5);CHECK(stairs>0 && doors>0);
-	printf("cells=%d stairs=%d doors=%d invalid_starts=%d failures=%d\n",cells,stairs,doors,skipped,failures);
+	printf("cells=%d stairs=%d doors=%d rerouted_starts=%d failures=%d\n",cells,stairs,doors,skipped,failures);
 	return failures?1:0;
 }

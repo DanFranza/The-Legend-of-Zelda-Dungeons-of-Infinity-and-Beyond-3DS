@@ -1,4 +1,5 @@
 #include "memory_probe.h"
+#include "door_probe.h"
 #ifdef __3DS__
 #include <3ds.h>
 #include <malloc.h>
@@ -76,7 +77,18 @@ void memory_probe_frame(const Game *g,float commands)
  objects=0;
 #endif
  if(!log_file)return;
- if(level==g->level && seed==g->seed && cx==g->cx && cy==g->cy && ++count%300)return;
+ /* Record a changed blocked approach without writing every frame. */
+ static int last_reason=-1,last_side=-1;static uint32_t last_door_tick;
+ if(g->p.push>0 || g->room_invalid){
+  int side=-1;const int reason=game_door_probe(g,&side);
+  if(reason!=last_reason || side!=last_side || g->play_ticks-last_door_tick>=300){
+   fprintf(log_file,"door level=%d cell=%d,%d pos=%.2f,%.2f floor=%d side=%d reason=%s invalid=%d\n",g->level,g->cx,g->cy,g->p.x,g->p.y,g->p.lower_floor,side,game_door_probe_name(reason),g->room_invalid);
+   last_reason=reason;last_side=side;last_door_tick=g->play_ticks;
+  }
+ }else{last_reason=last_side=-1;}
+ if(level==g->level && seed==g->seed && cx==g->cx && cy==g->cy && ++count%300){
+  if(ftell(log_file)>=256*1024){fclose(log_file);log_file=NULL;}return;
+ }
  level=g->level;seed=g->seed;cx=g->cx;cy=g->cy;
  struct mallinfo m=mallinfo();
  fprintf(log_file,"level=%d seed=%lu cell=%d,%d heap_used=%d heap_free=%d linear_free=%lu vram_free=%lu stack_peak=%lu cmd_peak=%.4f\n",

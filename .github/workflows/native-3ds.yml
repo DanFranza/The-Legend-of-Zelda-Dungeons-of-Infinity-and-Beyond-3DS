@@ -1,0 +1,73 @@
+name: Native 3DS checks
+on:
+  push:
+    branches: [3DS-port]
+    tags: ['3ds-v*']
+  pull_request:
+    paths: ['3ds/**', '.github/workflows/native-3ds.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-3ds-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r 3ds/requirements-native.txt
+      - run: python 3ds/tools/atlas_paths.py
+      - run: python -m unittest discover -s 3ds/tests -v
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+  arm-package:
+    needs: host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      # Official devkitPro 20260610 multi-platform image, immutable digest.
+      image: devkitpro/devkitarm@sha256:116afba8df8453961de2936ffab20dd441edf4d682856c1ec8b0e53d7ed0bbf5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install host-side packaging dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3-venv gcc
+          python3 -m venv /tmp/native-python
+          /tmp/native-python/bin/python -m pip install -r 3ds/requirements-native.txt
+      - name: Build from local source assets and verify packages
+        shell: bash
+        run: |
+          read -r version title_version < <(/tmp/native-python/bin/python -c 'import json; d=json.load(open("3ds/release.json")); print(d["version"], d["title_version"])')
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF" != "refs/tags/3ds-v$version" ]]; then
+            echo 'Release metadata does not match the tag' >&2
+            exit 1
+          fi
+          export PATH="/tmp/native-python/bin:$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH"
+          python -m unittest discover -s 3ds/tests -p test_build_pipeline.py -v
+          python 3ds/tools/native_release.py --version "$version" --title-version "$title_version" --repository "$GITHUB_REPOSITORY" --output dist/native --clean --skip-tests --fetch-makerom
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-3ds-verified
+          path: |
+            dist/native/doi3ds.cia
+            dist/native/doi3ds.3dsx
+            dist/native/doi3ds.elf
+            dist/native/doi3ds.smdh
+            dist/native/QR-*.png
+            dist/native/*-url.txt
+            dist/native/sources-*.zip
+            dist/native/SHA256SUMS.txt
+            dist/native/verification.json
+            dist/native/*.log
+          if-no-files-found: error
+          retention-days: 14

@@ -154,8 +154,9 @@ PrizeKind claw_award(Player *p, int item_class, const Arcade *a)
 	case CLASS_FOOD: {
 		/* NovaClawPrizeIndex gives candy or a lollypop. A full inventory eats it on the spot. */
 		const int variant = 4 + (a->rng & 1);
-		if (p->food[variant] < MAX_FOOD && (p->food[variant] > 0 || game_slots_used(p) < a->slot_cap)) p->food[variant]++;
-		else if (!a->no_heal) { p->hp += 2 * HP_HEART; if (p->hp > p->maxhp) p->hp = p->maxhp; }
+		if (!game_inventory_add_stock(p, a->slot_cap, 13, variant, 1) && !a->no_heal) {
+			p->hp += 2 * HP_HEART; if (p->hp > p->maxhp) p->hp = p->maxhp;
+		}
 		return PRIZE_FOOD;
 	}
 	case CLASS_LARGE_MAGIC: if (!a->no_magic) { p->magic += 32; if (p->magic > MAX_MAGIC) p->magic = MAX_MAGIC; } return PRIZE_MAGIC;
@@ -168,15 +169,15 @@ PrizeKind claw_award(Player *p, int item_class, const Arcade *a)
 		return game_inventory_add_coupon(p, a->slot_cap, variants[a->rng % sizeof variants]) ? PRIZE_COUPON : PRIZE_NONE;
 	}
 	case CLASS_GEM:
-		return game_inventory_add_treasure(p, a->slot_cap, 14, gem_pick_index(a->rng), 1) ? PRIZE_GEM : PRIZE_NONE;
+		return game_inventory_add_stock(p, a->slot_cap, 14, gem_pick_index(a->rng), 1) ? PRIZE_GEM : PRIZE_NONE;
 	case CLASS_KINSTONE: {
 		static const uint8_t colors[] = { 0, 0, 0, 0, 1, 1, 1, 2, 2, 3 };
 		int variant = colors[(a->rng >> 8) % (sizeof colors / sizeof colors[0])];
-		return game_inventory_add_treasure(p, a->slot_cap, 23, variant, 1) ? PRIZE_KINSTONE : PRIZE_NONE;
+		return game_inventory_add_stock(p, a->slot_cap, 23, variant, 1) ? PRIZE_KINSTONE : PRIZE_NONE;
 	}
 	case CLASS_ORB:
-		if (p->orbs[2] >= MAX_LOOT || (!p->orbs[2] && game_slots_used(p) >= a->slot_cap)) return PRIZE_NONE;
-		p->orbs[2]++; p->orb_kind = 2; return PRIZE_ORB;
+		if (!game_inventory_add_stock(p, a->slot_cap, 33, 2, 1)) return PRIZE_NONE;
+		p->orb_kind = 2; return PRIZE_ORB;
 	case CLASS_WISH: if (p->loot[LOOT_WISH] < MAX_LOOT) p->loot[LOOT_WISH]++; return PRIZE_WISH;
 	}
 	return PRIZE_NONE;

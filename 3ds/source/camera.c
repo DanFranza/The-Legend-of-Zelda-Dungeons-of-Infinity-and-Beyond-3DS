@@ -1,5 +1,7 @@
 #include "camera.h"
 #include <math.h>
+#include <stddef.h>
+#include <string.h>
 
 static float confine(float target,float lo,float extent,float view)
 {
@@ -107,4 +109,65 @@ void camera_door_frame(int side, DoorFramePart p[3])
 		p[1] = (DoorFramePart){side == SIDE_LEFT ? 8 : 0, 0, 16, 8};
 		p[2] = (DoorFramePart){p[1].x, 24, 16, 8};
 	}
+}
+
+void game_scene_copy(Game *dst,const Game *src)
+{
+ memcpy(dst,src,offsetof(Game,room_runtime));
+ dst->room_runtime.ready=false;dst->room_runtime.preview=true;
+ dst->room_runtime.count=0;dst->room_runtime.revision=0;
+}
+
+void game_scene_shift(Game *g,float dx,float dy,bool player)
+{
+ if(player){
+  g->p.x+=dx;g->p.y+=dy;g->p.shock_x+=dx;g->p.shock_y+=dy;
+  g->fall_x+=dx;g->fall_y+=dy;
+  g->stair_start_x+=dx;g->stair_start_y+=dy;
+  if(g->stair_dir)g->stair_end+=g->stair_dir-1<2?dy:dx;
+ }
+ for(int i=0;i<MAX_ACTORS;i++){
+  Enemy *e=&g->enemies[i];e->x+=dx;e->y+=dy; /* hx/hy are unit knockback directions. */
+  e->body_x+=dx;e->body_y+=dy;e->tail_x+=dx;e->tail_y+=dy;
+  const float along=e->dir==DIR_RIGHT?dx:dy;e->track_min+=along;e->track_max+=along;
+ }
+#define SHIFT_ALL(field,n) for(int i=0;i<n;i++){g->field[i].x+=dx;g->field[i].y+=dy;}
+ SHIFT_ALL(pickups,MAX_PICKUPS) SHIFT_ALL(bombs,MAX_BOMBS) SHIFT_ALL(shots,MAX_SHOTS)
+ SHIFT_ALL(arrows,MAX_ARROWS) SHIFT_ALL(beam_hit,BEAM_HITS) SHIFT_ALL(orb_waves,MAX_ORB_WAVES)
+ SHIFT_ALL(effects,MAX_ROOM_EFFECTS)
+#undef SHIFT_ALL
+ g->boomerang.x+=dx;g->boomerang.y+=dy;g->hook.x+=dx;g->hook.y+=dy;
+ g->beam.x+=dx;g->beam.y+=dy;g->thrown.x+=dx;g->thrown.y+=dy;
+ g->powder_x+=dx;g->powder_y+=dy;g->chest.x+=dx;g->chest.y+=dy;
+ if(g->boss.alive){
+  Boss *b=&g->boss;b->x+=dx;b->y+=dy;b->lx+=dx;b->ly+=dy;
+  b->hx+=dx;b->hy+=dy;b->bag_x+=dx;b->bag_y+=dy;
+  for(int i=0;i<BOSS_PIECES;i++){
+   BossPiece *p=&b->pc[i];p->x+=dx;p->y+=dy;p->wx+=dx;p->wy+=dy;
+  }
+  for(int i=0;i<3;i++){b->worm[i].x+=dx;b->worm[i].y+=dy;}
+  for(int i=0;i<BOSS_HISTORY;i++){b->hist[i][0]+=dx;b->hist[i][1]+=dy;}
+  for(int i=0;i<BOSS_BOMBS;i++){b->bombs[i].x+=dx;b->bombs[i].y+=dy;}
+ }
+}
+
+void game_scene_actors(const Game *g,Game *view)
+{
+ const int cx=view->cx,cy=view->cy;
+ if(g->room_runtime.ready)for(int i=0;i<g->room_runtime.count;i++){
+  const RoomGeometry *q=&g->room_runtime.cells[i];
+  if(q->cx==cx && q->cy==cy)memcpy(view->flick,q->flick,sizeof view->flick);
+ }
+#define ACTOR_COPY(field) memcpy(&view->field,&g->field,sizeof g->field)
+ ACTOR_COPY(enemies);ACTOR_COPY(pickups);ACTOR_COPY(pickup_origin);ACTOR_COPY(egg_drop);ACTOR_COPY(bombs);
+ ACTOR_COPY(shots);ACTOR_COPY(arrows);ACTOR_COPY(boomerang);ACTOR_COPY(beam);
+ ACTOR_COPY(beam_hit);ACTOR_COPY(hook);ACTOR_COPY(thrown);ACTOR_COPY(orb_waves);
+ ACTOR_COPY(effects);ACTOR_COPY(boss);ACTOR_COPY(jails);
+ ACTOR_COPY(chest);ACTOR_COPY(powder_tick);ACTOR_COPY(powder_x);ACTOR_COPY(powder_y);
+ ACTOR_COPY(powder_dir);ACTOR_COPY(powder_lower);ACTOR_COPY(powder_hit);
+ ACTOR_COPY(medallion_tick);ACTOR_COPY(medallion_rng);
+ ACTOR_COPY(carry_shot);ACTOR_COPY(carry_bomb);ACTOR_COPY(carry_chicken);
+ ACTOR_COPY(hinox_throw_anim);ACTOR_COPY(chicken_throw_anim);
+#undef ACTOR_COPY
+ game_scene_shift(view,(g->cx-cx)*ROOM_W,(g->cy-cy)*ROOM_H,false);
 }

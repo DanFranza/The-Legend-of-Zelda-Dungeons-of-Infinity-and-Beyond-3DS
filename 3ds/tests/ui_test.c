@@ -1,6 +1,7 @@
 #include "ui.h"
 #include <stdio.h>
 #include <string.h>
+#include "raw_file_fixture.h"
 #include "sfx.h"
 #include "map.h"
 
@@ -1016,6 +1017,10 @@ int main(void)
 	CHECK(ui_settings_save(&u,"/tmp/doi_settings.bin") && ui_settings_load(&v,"/tmp/doi_settings.bin") && !v.fixed_camera && v.widescreen);
 	u.fixed_camera=true;
 	CHECK(ui_settings_save(&u,"/tmp/doi_settings.bin") && ui_settings_load(&v,"/tmp/doi_settings.bin") && v.fixed_camera);
+	fixture_damage_mirror("/tmp/doi_settings.bin");
+	CHECK(ui_settings_load(&v,"/tmp/doi_settings.bin") && durable_last_recovered() &&
+	    v.fixed_camera && v.hires_2d && !v.strong_3d && v.sfx_vol==3 && v.music_vol==9);
+	CHECK(ui_settings_save(&u,"/tmp/doi_settings.bin"));
 	FILE *display = fopen("/tmp/doi_settings.bin", "r+b");
 	fseek(display, 7, SEEK_SET); fputc(2, display); fclose(display);
 	CHECK(!ui_settings_load(&v, "/tmp/doi_settings.bin") && v.widescreen && v.fixed_camera);

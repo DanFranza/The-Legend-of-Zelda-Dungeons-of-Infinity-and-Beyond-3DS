@@ -209,7 +209,7 @@ AUDIO = HERE.parent / 'romfs' / 'audio.bin'
 
 def game_sources(source):
     """Every pure-logic source the host tests link; main.c, audio.c and the other libctru files are left out."""
-    names = ['camera', 'prison', 'gem_rewards', 'game', 'keepers', 'rooms', 'save', 'dungeon', 'roomtpl', 'sfx', 'audiopack', 'ui', 'arcade', 'village_quest', 'masks', 'masks_data', 'combat', 'enemy',
+    names = ['durable_file', 'camera', 'prison', 'gem_rewards', 'game', 'keepers', 'rooms', 'save', 'dungeon', 'roomtpl', 'sfx', 'audiopack', 'ui', 'arcade', 'village_quest', 'masks', 'masks_data', 'combat', 'enemy',
              'boss', 'boss_armos', 'boss_lanmola', 'boss_moldorm', 'boss_aghanim', 'outside_data', 'users', 'title', 'front',
              'dialogue', 'credits', 'setup', 'controls', 'wallmaster', 'curse', 'light', 'map']
     return [str(source / (name + '.c')) for name in names]
@@ -271,7 +271,7 @@ class UsersTitleTest(unittest.TestCase):
         source = HERE.parent / 'source'
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'users_title_test'
-            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(source), str(HERE / 'users_title_test.c'), str(source / 'users.c'),
+            subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-I', str(source), str(HERE / 'users_title_test.c'), str(source / 'users.c'), str(source / 'durable_file.c'),
                             str(source / 'title.c'), str(source / 'setup.c'), '-o', str(binary)], check=True)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)

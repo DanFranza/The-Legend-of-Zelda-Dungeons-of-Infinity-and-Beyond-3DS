@@ -48,6 +48,35 @@ int main(void)
   assert(g.chest.tick==1 && g.p.x==px && g.p.y==py && g.p.dir==DIR_UP);
   assert(g.fixed_chest_open[g.cy*DUN_GRID+g.cx]&1);cases++;
  }
+ // A real approach starts below the chest, before A is pressed. The wall
+ // corner helper must guide towards the south face instead of ejecting Link.
+ for(unsigned t=0;t<sizeof tile/sizeof *tile;t++)for(int x=0;x<96;x++){
+  setup(tile[t],0);g.p.x=108+x*.25f;g.p.y=130;
+  /* The interaction-only fixture has narrow altar railings across this
+     approach. Use a wide altar with a physically clear southern opening. */
+  if(tile[t]==TILE_ALTAR_CHEST)g.relief.altar=(RtRect){64,64,128,64,0};
+  for(int n=0;n<16;n++){
+   const float before=g.p.x;step(IN_UP,0);
+   assert(fabsf(g.p.x-before)<=.751f);
+   if(!game_player_free(&g,g.p.x,g.p.y))fprintf(stderr,"approach collision tile%d x%d frame%d at %.2f %.2f\n",tile[t],x,n,g.p.x,g.p.y);
+   assert(game_player_free(&g,g.p.x,g.p.y));
+  }
+  assert(g.p.x>=112 && g.p.x<128 && g.p.dir==DIR_UP);
+  step(IN_ACTION,IN_ACTION);assert(g.chest.tick==1);cases++;
+ }
+ for(int kind=RT_CHEST_FIXED_RANDOM;kind<=RT_CHEST_FIXED_LARGE;kind++)for(int x=0;x<96;x++){
+  setup(0,kind);g.p.x=108+x*.25f;g.p.y=130;
+  for(int n=0;n<16;n++)step(IN_UP,0);
+  assert(g.p.x>=112 && g.p.x<128 && game_player_free(&g,g.p.x,g.p.y));
+  step(IN_ACTION,IN_ACTION);assert(g.chest.tick==1);cases++;
+ }
+ // Clear walking beside a chest is not magnetic. Opened or other-floor
+ // chests do not receive assistance intended for a usable south face.
+ setup(7,0);g.p.x=103;g.p.y=130;step(IN_UP,0);assert(g.p.x==103 && g.p.y<130);
+ setup(7,0);g.p.x=120;g.p.y=80;step(IN_UP,0);assert(g.p.x==120 && g.p.y<80);
+ setup(0,RT_CHEST_FIXED_RANDOM);g.p.x=110;g.p.y=130;g.fixed_chests[0].lower=true;
+ for(int n=0;n<16;n++)step(IN_UP,0);
+ assert(g.p.x<112);step(IN_ACTION,IN_ACTION);assert(!g.chest.tick);
  // An already opened chest must not consume A or freeze deliberate walking.
  setup(TILE_CHEST_OPEN,0);step(IN_RIGHT|IN_ACTION,IN_ACTION);assert(!g.chest.tick && g.p.x>120);
  setup(0,RT_CHEST_FIXED_RANDOM);g.fixed_chest_open[g.cy*DUN_GRID+g.cx]=1;

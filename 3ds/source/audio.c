@@ -22,6 +22,19 @@ static int g_loop_track = MUS_NONE, g_loop_cached = MUS_NONE;
 static uint32_t g_loop_samples, g_loop_rate;
 static int g_track = MUS_NONE, g_next_channel, g_sfx_vol = 10, g_music_vol = 10;
 
+/* A failed PCM allocation/read must not be repeated on every video frame.
+   A different request is tried immediately; the same one retries after 2s. */
+typedef struct { int track; u64 until; } AudioRetry;
+static AudioRetry g_music_retry={MUS_NONE,0},g_loop_retry={MUS_NONE,0};
+static bool retry_allowed(const AudioRetry *r,int track)
+{
+	return r->track!=track || osGetTime()>=r->until;
+}
+static void retry_failed(AudioRetry *r,int track)
+{
+	r->track=track;r->until=osGetTime()+2000;
+}
+
 static float g_music_gain = 1.0f; /* the music channel's fade, 0 to 1 */
 static float g_loop_gain = 1.0f; /* the loop channel's gain: the rain's, 1 for the claw machine's motor */
 
@@ -131,17 +144,26 @@ static int16_t *load_track(int track)
 void audio_music(int track)
 {
 	if (!g_ready) return;
+	if(track==MUS_NONE){
+		g_music_retry=(AudioRetry){MUS_NONE,0};
+		if(g_track!=MUS_NONE)stop_music();
+		return;
+	}
 	/* The queued loop no longer needs the one-shot introduction once
 	   NDSP has returned its buffer. Do this even if the song is unchanged. */
 	if (g_intro && g_intro_buf.status == NDSP_WBUF_DONE) {
 		linearFree(g_intro); g_intro = NULL;
 	}
 	if (track == g_track) return;
+	if(!retry_allowed(&g_music_retry,track))return;
 	stop_music();
-	if (!g_has_pack || track < 0 || track >= MUS_COUNT || g_pack.music != MUS_COUNT) return;
+	if (!g_has_pack || track < 0 || track >= MUS_COUNT || g_pack.music != MUS_COUNT) {
+		g_music_retry=(AudioRetry){MUS_NONE,0};return;
+	}
 	int index = g_pack.sfx + track, intro = audio_intro_of(track);
 	g_music = load_track(track);
-	if (!g_music) return;
+	if (!g_music) {retry_failed(&g_music_retry,track);return;}
+	g_music_retry=(AudioRetry){MUS_NONE,0};
 	if (intro != MUS_NONE) g_intro = load_track(intro);
 	ndspChnSetRate(MUSIC_CHANNEL, (float)g_pack.e[index].rate);
 	set_mix(MUSIC_CHANNEL, g_music_vol);
@@ -166,11 +188,14 @@ void audio_loop_release(void)
 	if (g_loop_pcm) linearFree(g_loop_pcm);
 	g_loop_pcm = NULL;
 	g_loop_track = g_loop_cached = MUS_NONE;
+	g_loop_retry=(AudioRetry){MUS_NONE,0};
 }
 
 void audio_loop(int track)
 {
+	if(track==MUS_NONE)g_loop_retry=(AudioRetry){MUS_NONE,0};
 	if (!g_ready || track == g_loop_track) return;
+	if(!retry_allowed(&g_loop_retry,track))return;
 	ndspChnWaveBufClear(LOOP_CHANNEL);
 	g_loop_track = MUS_NONE;
 	if (!g_has_pack || track < 0 || track >= MUS_COUNT || g_pack.music != MUS_COUNT) return;
@@ -179,8 +204,8 @@ void audio_loop(int track)
 		int index = g_pack.sfx + track;
 		size_t bytes = (size_t)g_pack.e[index].samples * sizeof(int16_t);
 		g_loop_pcm = linearAlloc(bytes);
-		if (!g_loop_pcm) return;
-		if (!audiopack_read(&g_pack, index, g_loop_pcm)) { linearFree(g_loop_pcm); g_loop_pcm = NULL; return; }
+		if (!g_loop_pcm) {retry_failed(&g_loop_retry,track);return;}
+		if (!audiopack_read(&g_pack, index, g_loop_pcm)) { linearFree(g_loop_pcm); g_loop_pcm = NULL; retry_failed(&g_loop_retry,track);return; }
 		DSP_FlushDataCache(g_loop_pcm, bytes);
 		g_loop_cached = track;
 		g_loop_samples = g_pack.e[index].samples;
@@ -231,4 +256,5 @@ void audio_exit(void)
 	if (g_has_pack) audiopack_close(&g_pack);
 	ndspExit();
 	g_ready = false;
+	g_music_retry=(AudioRetry){MUS_NONE,0};
 }

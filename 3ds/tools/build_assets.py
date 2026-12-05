@@ -11,6 +11,8 @@ Output:
   romfs/rooms.bin       binary rooms read by source/rooms.c
   gfx/sprites.t3s       atlas description for tex3ds (run `make`)
 """
+import os
+import shutil
 import argparse
 import json
 import struct
@@ -315,21 +317,27 @@ def write_character_sheets(export, gfx):
                         path = folder / f'frame_{len(paths)}.png'
                         img.save(path)
                         paths.append(path)
-            (gfx / f'char_{name}.t3s').write_text('\n'.join(['--atlas -f rgba5551 -z auto'] + [str(p.resolve()) for p in paths]) + '\n')
+            (gfx / f'char_{name}.t3s').write_text('\n'.join(['--atlas -f rgba5551 -z auto'] + ['"'+p.relative_to(gfx).as_posix()+'"' for p in paths]) + '\n')
 
 
 def write_atlas(export, gfx, sprite_list=None):
     if sprite_list is not None:
         sprites = resolve_sprites(export, parse_sprite_list(sprite_list.read_text()), gfx / 'generated')
     else:
-        sprites = sorted((export / 'sprites').glob('*.png'))
+        generated = gfx / 'generated'
+        generated.mkdir(parents=True, exist_ok=True)
+        sprites = []
+        for source in sorted((export / 'sprites').glob('*.png')):
+            destination = generated / source.name
+            shutil.copy2(source, destination)
+            sprites.append(destination)
     if not sprites:
         return 0
     gfx.mkdir(parents=True, exist_ok=True)
     lines = ['--atlas -f rgba5551 -z auto']
-    lines += [str(path.resolve()) for path in sprites]
+    lines += ['"'+os.path.relpath(path,gfx).replace(os.sep, "/")+'"' for path in sprites]
     if sprite_list is not None and (export / 'sprites' / 'sLinkCharacter_Link_0.png').is_file():
-        lines += [str(path.resolve()) for path in write_link_frames(export, gfx, sprite_list.parent)]
+        lines += ['"'+path.relative_to(gfx).as_posix()+'"' for path in write_link_frames(export, gfx, sprite_list.parent)]
         write_character_sheets(export, gfx)
     (gfx / 'sprites.t3s').write_text('\n'.join(lines) + '\n')
     return len(sprites)

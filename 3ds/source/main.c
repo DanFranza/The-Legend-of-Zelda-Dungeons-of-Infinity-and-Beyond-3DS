@@ -31,6 +31,7 @@
 #include "rooms.h"
 #include "roomtpl.h"
 #include "save.h"
+#include "durable_file.h"
 #include "sfx.h"
 #include "sprites.h"
 #include "title.h"
@@ -161,24 +162,7 @@ static bool sprite_xf(int id, float ox, float oy, float wx, float wy, float xs, 
 	return sheet_xf(g_sheet, id, ox, oy, wx, wy, xs, ys, deg);
 }
 
-/* Loads the frames of character `character` (setup.h) in the colour of tunic level `tunic` (the palette rows of sPalette_<name>), or frees them for Link
-   in the green tunic, whose frames are part of the main sheet. */
-static void load_character(int character, int tunic)
-{
-	if (g_chars) { C2D_SpriteSheetFree(g_chars); g_chars = NULL; }
-	if (character < 0 || character >= CHARACTER_COUNT || tunic < 0 || tunic > MAX_TUNIC) character = tunic = 0;
-	g_look = character * (MAX_TUNIC + 1) + tunic;
-	if (g_look == 0) return;
-	char path[48];
-	snprintf(path, sizeof path, "romfs:/gfx/char_%d_%d.t3x", character, tunic);
-	g_chars = C2D_SpriteSheetLoad(path);
-}
-
-/* A tunic picked up recolours Link: the sheet is swapped when the character or the tunic is not the one loaded. */
-static void sync_character(const Game *g)
-{
-	if (g->character * (MAX_TUNIC + 1) + g->p.tunic != g_look) load_character(g->character, g->p.tunic);
-}
+#include "character_resources.inc"
 
 static void text(float x, float y, float scale, u32 color, const char *fmt, ...)
 {
@@ -1745,7 +1729,7 @@ static void draw_floor_actors(const Game *g, bool lower)
 	draw_prison(g,lower,false);
 	static const int octorok[4] = { SPR_octorok_up_0, SPR_octorok_down_0, SPR_octorok_left_0, SPR_octorok_right_0 };
 	static const int rope[4] = { SPR_rope_up_0, SPR_rope_down_0, SPR_rope_left_0, SPR_rope_right_0 };
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		const Enemy *e = &g->enemies[i];
 		if (!e->alive || e->lower != lower || (e->state == ES_SLEEP && e->type != EN_ARMOS && e->type != EN_EYEGORE)) continue;
 		if (e->type == EN_WIZZROBE && (e->state == ES_WAKE || e->state == ES_HIDE) && (e->age & 1)) continue;
@@ -3488,26 +3472,7 @@ static const char *start_new(Game *g, const Users *users, int slot)
 	return bad_trace ? "No GameMaker merchant order could be imported." : "";
 }
 
-static void slot_path(int slot, char out[64]) { snprintf(out, 64, SAVE_PATH_FORMAT, slot); }
-
-static uint8_t saved_slots(void)
-{
-	uint8_t mask = 0;
-	char path[64];
-	for (int i = 0; i < USER_COUNT; i++) {
-		slot_path(i, path);
-		if (file_exists(path)) mask |= (uint8_t)(1u << i);
-	}
-	return mask;
-}
-
-/* The run's counters go to the player's stats: when the adventure is saved, won or left. */
-static void flush_stats(Ui *u, Game *g)
-{
-	if (u->slot < 0 || u->slot >= USER_COUNT || !u->users.u[u->slot].used) return;
-	users_add_stats(&u->users, u->slot, g);
-	users_save(&u->users, USERS_PATH);
-}
+#include "persist_ui.inc"
 
 #include "perf_probe.inc"
 
@@ -3578,14 +3543,15 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v60.log");
+	memory_probe_begin(DATA_DIR "/memory-v61.log");
 	static Game game;
 	static Ui ui;
 	Users users;
-	users_load(&users, USERS_PATH);
+	const bool users_loaded=users_load(&users, USERS_PATH);
+	const bool users_recovered=users_loaded && durable_last_recovered();
 	char slot0[64];
 	slot_path(0, slot0);
-	if (users_migrate_legacy(&users, LEGACY_SAVE_PATH, slot0)) users_save(&users, USERS_PATH);
+	const bool users_migrated=users_migrate_legacy(&users, LEGACY_SAVE_PATH, slot0);
 #ifdef DOI_AUTOPLAY
 	if (!users.u[0].used) users_register(&users, 0, "Link");
 #endif
@@ -3594,7 +3560,10 @@ int main(void)
 	ui.credits_timer = 2; /* debug: the credits roll straight away */
 #endif
 	ui.users = users;
-	ui_settings_load(&ui, SETTINGS_PATH);
+	const bool settings_loaded=ui_settings_load(&ui, SETTINGS_PATH);
+	const bool settings_recovered=settings_loaded && durable_last_recovered();
+	if(users_migrated)persistence_users_changed();
+	if(users_recovered || settings_recovered)persistence_recovered(osGetTime());
 #ifdef DOI_DISPLAY_PROBE
 	ui.widescreen = DOI_DISPLAY_PROBE;
 #endif
@@ -3674,7 +3643,7 @@ int main(void)
 		game.p.dir=DIR_UP;game.p.lower_floor=j->lower;
 		break;
 	}
-	for(int n=0;n<MAX_ENEMIES;n++)game.enemies[n].alive=false;
+	for(int n=0;n<MAX_ACTORS;n++)game.enemies[n].alive=false;
 	game.p.items|=ITEM_LAMP;game.p.keys=3;
 	game.intro=game.fade=game.auto_t=0;game.name_show=false;game.dlg.active=false;
 	ui.screen=SCR_PLAY;last=ui.screen;
@@ -3723,6 +3692,10 @@ int main(void)
 		ui.held = menu_held();
 		uint32_t buttons = menu_buttons(&ui);
 		HudTarget tapped = HUD_NONE;
+		if((buttons&UI_TOUCH) && persistence.failed){
+			touchPosition retry_touch;hidTouchRead(&retry_touch);
+			if(retry_touch.py>=222){persistence_flush(&ui,osGetTime(),true);buttons&=~UI_TOUCH;}
+		}
 		if ((buttons & UI_TOUCH) && (ui.screen == SCR_PLAY || ui.screen == SCR_MAP)) {
 			touchPosition touch;
 			hidTouchRead(&touch);
@@ -3739,12 +3712,9 @@ int main(void)
 		if (ui.title_events & TITLE_EV_MUSIC) title_music = true;
 		if (ui.screen != SCR_TITLE) title_music = false;
 		if (ui.front.sfx >= 0) { audio_play(ui.front.sfx); ui.front.sfx = -1; }
-		if (ui.front.out & FRONT_USERS_DIRTY) users_save(&ui.users, USERS_PATH);
+		if (ui.front.out & FRONT_USERS_DIRTY) persistence_users_changed();
 		if (ui.front.out & FRONT_DELETE_SAVE) {
-			char path[64];
-			slot_path(ui.front.delete_slot, path);
-			remove(path);
-			ui.saves &= (uint8_t)~(1u << ui.front.delete_slot);
+			persistence_delete_slot(&ui,ui.front.delete_slot);
 		}
 		ui.front.out = 0;
 		switch (act) {
@@ -3762,10 +3732,12 @@ int main(void)
 			char path[64];
 			slot_path(ui.slot, path);
 			game_begin(&game, 0, 0, (uint32_t)time(NULL));
-			const bool loaded = save_read(&game, path);
+			bool loaded,recovered;
+			const bool consumed=persistence_consume_tent(&game,path,&loaded,&recovered);
 			/* The original consumes the tent save on Continue. Do not let
 			   a failed deletion turn a finished run into a repeatable retry. */
-			if (loaded && remove(path) == 0) {
+			if (consumed) {
+				if(recovered)persistence_recovered(osGetTime());
 				game.prisoner_fortunes = ui.users.u[ui.slot].prisoner_fortunes;
 				ui.saves &= (uint8_t)~(1u << ui.slot);
 				jingle = 0;
@@ -3784,8 +3756,8 @@ int main(void)
 			char path[64];
 			slot_path(ui.slot, path);
 			flush_stats(&ui, &game);
-			if (!save_write(&game, path)) {
-				ui.saves &= (uint8_t)~(1u << ui.slot);
+			if (!persistence_prepare_slot(&ui,ui.slot,osGetTime()) || !save_write(&game, path)) {
+				ui.saves = saved_slots();
 				ui.screen = SCR_TENT; ui.cursor = TENT_NO; notice = "Save failed.";
 			} else {
 				notice = "";
@@ -3793,16 +3765,19 @@ int main(void)
 			break;
 		}
 		case ACT_TO_TITLE: flush_stats(&ui, &game); notice = ""; break;
-		case ACT_VOLUME: audio_set_volume(ui.sfx_vol, ui.music_vol); ui_settings_save(&ui, SETTINGS_PATH); break;
+		case ACT_VOLUME: audio_set_volume(ui.sfx_vol, ui.music_vol); persistence_settings_changed(); break;
 		case ACT_NEW_CYCLE: game_new_cycle(&game, (uint32_t)time(NULL)); break;
-		case ACT_HUD: users_save(&ui.users, USERS_PATH); break;
+		case ACT_HUD: persistence_users_changed(); break;
 		case ACT_MAP_OPEN: audio_play(SFX_PICKUP); break;
 		case ACT_MAP_CLOSE: audio_play(SFX_THROW); break;
 		case ACT_INVENTORY_USE: case ACT_SHOP_ANSWER: play_events(&game); break;
 		case ACT_QUIT: flush_stats(&ui, &game); break;
 		default: break;
 		}
-		if (act == ACT_QUIT) break;
+		if (act == ACT_QUIT) {
+			if(persistence_can_quit(&ui,osGetTime()))break;
+			notice="SD write failed. Retry before quitting.";
+		}
 
 		/* The frame a menu closes, its button press must not reach the game (B would swing the sword). */
 		if (ui.screen == SCR_PLAY && last == SCR_PLAY) {
@@ -3835,7 +3810,7 @@ int main(void)
 #ifdef DOI_DISPLAY_PLAYBACK
 			if(game.outside)in.down=game.p.y>180?IN_UP:memory_frames%300<150?IN_UP:IN_DOWN;
 #endif
-			for(int i=0;i<MAX_ENEMIES;i++)game.enemies[i].alive=false;
+			for(int i=0;i<MAX_ACTORS;i++)game.enemies[i].alive=false;
 			game.p.hurt=999;game.p.hp=game.p.maxhp;
 #endif
 #ifdef DOI_CAMERA_PROBE
@@ -3845,7 +3820,7 @@ int main(void)
 			if(world_x>400)camera_right=false;
 			if(world_x<208)camera_right=true;
 			in=(Input){camera_right?IN_RIGHT:IN_LEFT,0};
-			for(int i=0;i<MAX_ENEMIES;i++)game.enemies[i].alive=false;
+			for(int i=0;i<MAX_ACTORS;i++)game.enemies[i].alive=false;
 			game.p.hurt=999;game.p.hp=game.p.maxhp;
 #endif
 #ifdef DOI_NAV_PROBE
@@ -3855,7 +3830,7 @@ int main(void)
 			if(game.stair_dir)nav_walking=true;
 			else if(nav_walking)nav_done=true;
 			in=(Input){nav_done?0:phase%2?IN_UP:IN_DOWN,0};
-			for(int n=0;n<MAX_ENEMIES;n++)game.enemies[n].alive=false;
+			for(int n=0;n<MAX_ACTORS;n++)game.enemies[n].alive=false;
 			game.p.hurt=999;game.p.hp=game.p.maxhp;
 #endif
 #ifdef DOI_PRISON_PROBE
@@ -3887,7 +3862,7 @@ int main(void)
 			if (ui.slot >= 0 && ui.slot < USER_COUNT && ui.users.u[ui.slot].used &&
 			    ui.users.u[ui.slot].prisoner_fortunes != game.prisoner_fortunes) {
 				ui.users.u[ui.slot].prisoner_fortunes = game.prisoner_fortunes;
-				users_save(&ui.users, USERS_PATH);
+				persistence_users_changed();
 			}
 #ifdef DOI_BEAM
 			if (!game.beam.alive) game.beam = (Beam){ 128, 100, 0, 0, DIR_RIGHT, 6, -1, true, game.p.lower_floor }; /* debug: a beam hangs mid-room */
@@ -3908,6 +3883,7 @@ int main(void)
 		} else if (ui.screen == SCR_PLAY) {
 			read_input(&ui.keys);
 		}
+		persistence_flush(&ui,osGetTime(),false);
 		last = ui.screen;
 		if (game.outside && !was_outside) weather_reset(&game, false);
 		was_outside = game.outside;
@@ -4142,6 +4118,11 @@ int main(void)
 		C2D_SceneBegin(bot);
 		if (ui.screen == SCR_PLAY || ui.screen == SCR_MAP) draw_hud(&game, &ui);
 		else draw_menu(&ui, &game, notice);
+		const char *sd_banner=persistence_banner();
+		if(sd_banner){
+			C2D_DrawRectSolid(0,222,0,320,18,C2D_Color32(80,16,16,255));
+			text(8,224,.43f,WHITE,"%s",sd_banner);
+		}
 #ifdef DOI_PERF_PROBE
 		perf_draw_ms=(svcGetSystemTick()-draw_start)*1000.0/SYSCLOCK_ARM11;
 #endif

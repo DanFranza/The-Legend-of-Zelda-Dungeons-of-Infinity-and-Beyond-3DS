@@ -46,7 +46,7 @@ static void perf_setup(Game *g,Ui *u)
   }
   g->p.x=width>1?248:128;g->p.y=height>1?248:160;
   g->p.hurt=999;g->p.hp=g->p.maxhp;
-  for(int n=0;n<MAX_ENEMIES;n++)g->enemies[n].alive=false;
+  for(int n=0;n<MAX_ACTORS;n++)g->enemies[n].alive=false;
   if(crowded)for(int n=0;n<8;n++)enemy_spawn(g,&g->enemies[n],EN_SOLDIER,64+(n%4)*32,72+(n/4)*48,DROP_NONE);
   g->intro=g->fade=g->auto_t=0;g->name_show=false;g->dlg.active=false;g->boss.alive=false;
   u->screen=SCR_PLAY;u->widescreen=true;
@@ -62,7 +62,7 @@ static void perf_setup(Game *g,Ui *u)
 static void perf_record(const Game *g)
 {
  if(perf_file && perf_frame<PERF_LIMIT && perf_frame%PERF_SPAN>=PERF_SPAN/6){
-  int alive=0;for(int n=0;n<MAX_ENEMIES;n++)alive+=g->enemies[n].alive;
+  int alive=0;for(int n=0;n<MAX_ACTORS;n++)alive+=g->enemies[n].alive;
   const DunRoom *r=&g->dun.rooms[g->dun.map[g->cy][g->cx]];
   fprintf(perf_file,"%u,%u,%u,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%u,%lu,%u,%u,%lu\n",perf_stage,perf_frame/(8*PERF_SPAN),perf_frame%PERF_SPAN,g->level,r->gw,r->gh,alive,perf_step_ms,perf_prepare_ms,perf_draw_ms,C3D_GetDrawingTime(),perf_flushes,linearSpaceFree(),g_screen_columns,g_display.mode==DISPLAY_STEREO,vramSpaceFree());
   if(perf_frame%PERF_SPAN==PERF_SPAN-1)fflush(perf_file);

@@ -4,6 +4,19 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v61 — Dungeon movement, persistent large rooms and safer saves.** Doorway
+assistance now walks Link into place in small, collision-checked steps, while
+chest approaches keep him facing the usable side. Generated routes are checked
+before entry. Large rooms share one live enemy and projectile state across
+their storage cells, including Pikit-held items. Inventory rewards update real
+cells and their stock counters together. Saves, profiles and options keep two
+verified generations; SD errors are shown and pending writes can be retried.
+Character texture replacement waits for the GPU, failed audio loads back off,
+and the native build and package checks now run in CI.
+[Detailed changes and validation](3ds/docs/FIDELITY-V61.md),
+[reproducible build](3ds/docs/NATIVE-BUILD.md).
+[CIA](doi3ds.cia), [3DSX](doi3ds.3dsx), [FBI QR code](QR-FBI-Zelda-DOI-v61.png).
+
 **v60 — Optional 800px 2D and stronger stereoscopic depth.** In the start
 settings or **Pause → Options**, enable **800px 2D** for an 800 × 240 top
 framebuffer. The field of view and proportions stay the same. In gameplay,
@@ -68,7 +81,12 @@ The complete build keeps its name: [doi3ds.3dsx](doi3ds.3dsx).
 
 **v48 — Castle Prison.** Individual cells now support occupied, open and key-block variants, original bar artwork, prisoner movement and animation, and separate dialogue/save state. Jail selection follows the recovered section, orientation and door-mask rules. The 48 automated tests passed, including a 240-seed prison sweep; Pezo's movement and dialogue were observed in Azahar. Large-room camera behavior, screen seams and exact GameMaker random sequences still differ or remain unverified: this is not complete fidelity. See [the detailed audit](docs/FIDELITY-V48.md).
 
-The current game uses **save format 36** and requires a new game; player profiles are retained. Download [doi3ds.3dsx](doi3ds.3dsx). Rebuildable native sources and assets are now under [3ds/](3ds/README.md); build from that directory with devkitPro. Older build notes below describe previous versions.
+The current game uses **save format 38**, unchanged by v61. Saves already using
+that format remain readable; older save formats require a new adventure and
+are backed up before replacement. Player profiles are retained. Download
+[doi3ds.3dsx](doi3ds.3dsx). Rebuildable native sources and assets are under
+[3ds/](3ds/README.md); use the [native build instructions](3ds/docs/NATIVE-BUILD.md).
+The entries and build notes below describe earlier development stages.
 
 v45 improves locked-door detection for offset approaches on all four sides and both floors, and explains shutter and Treasure Key requirements. Rooms with two heights retain both wall layers during stair travel; Link draws on the upper layer while using the steps. The 47 automated tests passed; visual verification of the stair rendering on emulator or hardware remains outstanding.
 

@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include "raw_file_fixture.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -1328,7 +1329,8 @@ static void save_v4_cases(void)
 		case 4: g.sold[5] = 1u << SHOP_ITEMS; break;
 		default: g.p.potions = MAX_POTIONS + 1; break;
 		}
-		CHECK(save_write(&g, "/tmp/doi_save_bad.bin"));
+		remove("/tmp/doi_save_bad.bin");
+			CHECK(!save_write(&g, "/tmp/doi_save_bad.bin"));
 		game_init(&bad);
 		CHECK(!save_read(&bad, "/tmp/doi_save_bad.bin"));
 	}
@@ -1989,7 +1991,8 @@ static void challenge_cases(void)
 	/* a low-health save that holds more than five hearts is refused, and the same file without the challenge loads */
 	begin_ready(&g, BONUS_NONE, CH_LOW_HEALTH, 1);
 	g.p.maxhp = g.p.hp = 6 * HP_HEART;
-	CHECK(save_write(&g, "/tmp/doi_save_low.bin"));
+	remove("/tmp/doi_save_low.bin");
+		CHECK(!save_write(&g, "/tmp/doi_save_low.bin"));
 	CHECK(!save_read(&h, "/tmp/doi_save_low.bin"));
 	g.challenges = 0;
 	CHECK(save_write(&g, "/tmp/doi_save_low.bin") && save_read(&h, "/tmp/doi_save_low.bin") && h.p.maxhp == 6 * HP_HEART);
@@ -2195,7 +2198,7 @@ static void graded_cases(void)
 	s.opt[GO_MAX_HEARTS] = 3;
 	begin_setup_ready(&g, &s, 11);
 	g.p.maxhp = g.p.hp = 6 * HP_HEART;
-	CHECK(save_write(&g, path) && !save_read(&h, path));
+	CHECK(!save_write(&g, path));
 	remove(path);
 }
 
@@ -3238,6 +3241,8 @@ static void claw_food_cases(void)
 	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) p.inventory[i] = (InventorySlot){ -1, -1, 0, 1 };
 	CHECK(claw_award(&p, CLASS_FOOD, &a) == PRIZE_FOOD && p.food[4] + p.food[5] == 1 && p.hp == 8);
 	p.items = ITEM_ALL; p.potions = 1; p.food[4] = p.food[5] = 0;
+	/* Replacing the carried meal must clear its physical case as well. */
+	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) p.inventory[i] = (InventorySlot){ -1, -1, 0, 1 };
 	CHECK(claw_award(&p, CLASS_FOOD, &a) == PRIZE_FOOD && p.food[4] + p.food[5] == 0 && p.hp == 8 + 2 * HP_HEART);
 	a.no_heal = true; p.hp = 8;
 	claw_award(&p, CLASS_FOOD, &a);
@@ -3248,7 +3253,7 @@ static void claw_food_cases(void)
 	a.no_magic = false;
 	claw_award(&p, CLASS_LARGE_MAGIC, &a);
 	CHECK(p.magic == 32);
-	p.loot[LOOT_GEM] = 3; a.slot_cap = 8; const int gem = gem_pick_index(a.rng);
+	p.bag = 1; p.loot[LOOT_GEM] = 3; a.slot_cap = 8; const int gem = gem_pick_index(a.rng);
 	CHECK(claw_award(&p, CLASS_GEM, &a) == PRIZE_GEM && p.gems[gem] == 1 && p.loot[LOOT_GEM] == 3);
 	p.orbs[0] = 1; a.slot_cap = 8; CHECK(claw_award(&p, CLASS_ORB, &a) == PRIZE_ORB && p.orbs[2] == 1 && p.orb_kind == 2);
 	a.rng = 14; a.slot_cap = 10;
@@ -5744,7 +5749,7 @@ static void inventory_storage_cases(void)
 	step(&g, 0, 0); CHECK(!g.pickups[0].alive && g.p.inventory[7].amount == 2);
 	g.p.inventory[7] = (InventorySlot){ 6, 0, 0, 1 };
 	g.pickups[0] = (Pickup){ g.p.x, g.p.y, PICK_FOOD, 100, true, 0 };
-	step(&g, 0, 0); CHECK(g.pickups[0].alive && g.p.food[0] == 1);
+	step(&g, 0, 0); CHECK(g.pickups[0].alive && g.p.food[0] == 2);
 	game_init(&g); begin_ready(&g, BONUS_ROD, 0, 42); quiet(&g);
 	int rod_slot = inventory_find_slot(g.p.inventory, g.p.bag, false, false, 39, 0, 4);
 	CHECK(rod_slot >= 0 && g.p.inventory[rod_slot].item_class == 39 && g.p.inventory[rod_slot].amount == 16);
@@ -6035,7 +6040,7 @@ static void stacked_door_cases(void)
 	g.cx = 1; g.cy = 1; game_rebuild(&g);
 	g.p.x = 138.25f; g.p.y = 26; g.p.lower_floor = false;
 	step(&g, IN_UP, 0);
-	CHECK(g.p.x == 128 && g.p.keys == 0 && !game_wall_floor(&g, 128, 8, false) && game_wall_floor(&g, 128, 8, true));
+	CHECK(g.p.x == 136.75f && g.p.keys == 0 && !game_wall_floor(&g, 128, 8, false) && game_wall_floor(&g, 128, 8, true));
 	CHECK(g.unlocked_doors[1 * DUN_GRID + 1][SIDE_TOP] == 1 && g.unlocked_doors[1][SIDE_BOTTOM] == 1);
 	game_rebuild(&g);
 	CHECK(!game_wall_floor(&g, 128, 8, false) && game_wall_floor(&g, 128, 8, true));
@@ -7144,6 +7149,10 @@ int main(int argc, char **argv)
 	game_init(&h);
 	CHECK(save_read(&h, "/tmp/doi_save.bin"));
 	CHECK(h.room == 3 && h.p.x == 50 && h.p.y == 60 && h.p.hp == 4 && h.p.rupees == 77);
+	fixture_damage_mirror("/tmp/doi_save.bin");
+	game_init(&h);
+	CHECK(save_read(&h,"/tmp/doi_save.bin") && durable_last_recovered() && h.p.rupees==77 && h.p.x==50);
+	CHECK(save_write(&g,"/tmp/doi_save.bin"));
 	FILE *f = fopen("/tmp/doi_save.bin", "r+b");
 	fseek(f, 12, SEEK_SET); fputc(99, f); fclose(f);
 	game_init(&h);

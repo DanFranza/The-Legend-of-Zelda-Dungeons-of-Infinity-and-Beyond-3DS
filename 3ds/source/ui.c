@@ -1,5 +1,6 @@
 #include "game_int.h"
 #include "ui.h"
+#include "durable_file.h"
 #include "map.h"
 #include "village_arcade.h"
 #include <stdio.h>
@@ -148,17 +149,8 @@ static void open(Ui *u, Screen s, int cursor)
 
 static void inventory_materialize(Game *g)
 {
-	InventorySlot cells[INVENTORY_SLOT_COUNT]; ui_inventory_cells(g, cells);
-	const int cols = inventory_columns(g->p.bag, g->p.extra_start_slots);
-	const int cap = inventory_capacity(g->p.bag, g->p.extra_start_slots);
-	/* Move projected legacy items into real, free cells before enabling DROP. */
-	for (int i = cols; i < cap; i++) {
-		InventorySlot *real = &g->p.inventory[i];
-		if (real->item_class == -1 && cells[i].item_class >= 0) *real = cells[i];
-		else if ((real->item_class == 13 || real->item_class == 33) && real->enabled && cells[i].amount > real->amount)
-			real->amount = cells[i].amount;
-	}
-	game_inventory_sync_gems(&g->p);
+	/* Projection remains readable for old over-capacity saves; awards use real cells. */
+	game_inventory_import_legacy(&g->p, game_slot_cap(g));
 }
 
 static void open_inventory(Ui *u, Game *g)
@@ -579,13 +571,9 @@ UiAction ui_step(Ui *u, Game *g, uint32_t pressed)
 	}
 }
 
-bool ui_settings_load(Ui *u, const char *path)
+static bool settings_decode(Ui *u,const uint8_t *raw,size_t n)
 {
-	uint8_t raw[SETTINGS_SIZE + 1] = {0};
-	FILE *f = fopen(path, "rb");
-	if (!f) return false;
-	size_t n = fread(raw, 1, sizeof raw, f);
-	fclose(f);
+	if(n<SETTINGS_BASE)return false;
 	uint32_t magic;
 	memcpy(&magic, raw, 4);
 	/* A file of 8 bytes is from before the controls could be remapped: it keeps the default buttons. */
@@ -600,6 +588,7 @@ bool ui_settings_load(Ui *u, const char *path)
 		for (int v = 0; v < CV_COUNT; v++) keys.mask[v] = (uint16_t)(raw[SETTINGS_BASE + 2 * v] | raw[SETTINGS_BASE + 2 * v + 1] << 8);
 		if (!controls_valid(&keys)) return false;
 	}
+	if(!u)return true;
 	u->sfx_vol = raw[4]; u->music_vol = raw[5];
 	u->crt = raw[6] != 1; /* 0 is a file from before the overlay existed: default on */
 	u->widescreen = raw[7] != 0;
@@ -608,6 +597,16 @@ bool ui_settings_load(Ui *u, const char *path)
 	u->strong_3d = n != SETTINGS_SIZE || raw[SETTINGS_KEYS_SIZE + 2] != 0;
 	u->keys = keys;
 	return true;
+}
+
+static bool settings_blob(const void *data,size_t size,void *context)
+{
+	(void)context;return settings_decode(NULL,data,size);
+}
+bool ui_settings_load(Ui *u,const char *path)
+{
+	uint8_t raw[SETTINGS_SIZE+1]={0};size_t n;
+	return durable_read(path,raw,sizeof raw,&n,settings_blob,NULL) && settings_decode(u,raw,n);
 }
 
 bool ui_settings_save(const Ui *u, const char *path)
@@ -624,8 +623,5 @@ bool ui_settings_save(const Ui *u, const char *path)
 		raw[SETTINGS_BASE + 2 * v] = (uint8_t)(u->keys.mask[v] & 0xFF);
 		raw[SETTINGS_BASE + 2 * v + 1] = (uint8_t)(u->keys.mask[v] >> 8);
 	}
-	FILE *f = fopen(path, "wb");
-	if (!f) return false;
-	bool ok = fwrite(raw, sizeof raw, 1, f) == 1;
-	return fclose(f) == 0 && ok;
+	return durable_write(path,raw,sizeof raw,settings_blob,NULL);
 }

@@ -25,6 +25,14 @@ static const int DIR_SIDE[4] = { SIDE_TOP, SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT };
 static const uint32_t DIR_BIT[4] = { IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT };
 static int magic_cost(const Game *g, int amount);
 static bool cell_routes(Game *g, bool repair);
+static void room_runtime_init(Game *g);
+static void room_geometry_store(Game *g);
+static const Game *room_query(const Game *g,float *x,float *y);
+static bool room_rebase(Game *g,int side);
+static bool room_view_geometry(const Game *g,int cx,int cy,Game *view);
+static bool retry_room_model(Game *g);
+static void light_step(Game *g);
+static void build_cell(Game *g);
 static bool door_pot_lane(const Game *g, int x, int y, bool lower);
 
 const char *game_food_name(int v) { return v >= 0 && v < FOOD_COUNT ? FOOD_NAMES[v] : "Meal"; }
@@ -156,6 +164,10 @@ static bool floor_at(const RoomRelief *r, float x, float y)
 
 bool game_floor_at(const Game *g, float x, float y)
 {
+	if(x<0 || y<0 || x>=ROOM_W || y>=ROOM_H){
+		const Game *q=room_query(g,&x,&y);
+		if(q)return game_floor_at(q,x,y);
+	}
 	if (g->outside || g->level <= 0) return false;
 	/* The upper floor has priority at a bridge, as in the original spawn check. */
 	if (on_bridge(&g->relief, x, y)) return false;
@@ -177,6 +189,10 @@ bool game_floor_at(const Game *g, float x, float y)
 
 static int terrain_at_floor(const Game *g, float x, float y, bool lower)
 {
+	if(x<0 || y<0 || x>=ROOM_W || y>=ROOM_H){
+		const Game *q=room_query(g,&x,&y);
+		if(q)return terrain_at_floor(q,x,y,lower);
+	}
 	const int tx = (int)floorf(x / TILE), ty = (int)floorf(y / TILE);
 	if (tx < 0 || ty < 0 || tx >= COLS || ty >= ROWS) return 1;
 	int t = g->tiles[ty][tx];
@@ -197,6 +213,7 @@ static int terrain_at(const Game *g, float x, float y)
 
 bool game_water_at(const Game *g, float x, float y, bool lower)
 {
+ if(x<0 || y<0 || x>=ROOM_W || y>=ROOM_H){const Game *q=room_query(g,&x,&y);if(q)return game_water_at(q,x,y,lower);}
 	if (g->outside || terrain_at_floor(g, x, y, lower) != TILE_WATER) return false;
 	if (on_bridge(&g->relief, x, y)) return lower;
 	return !g->relief.split_floor || floor_at(&g->relief, x, y) == lower;
@@ -398,6 +415,10 @@ static bool wall_without_push_floor(const Game *g, float x, float y, bool lower)
 
 bool game_wall_floor(const Game *g, float x, float y, bool lower)
 {
+	if(x<0 || y<0 || x>=ROOM_W || y>=ROOM_H){
+		const Game *q=room_query(g,&x,&y);
+		if(q)return game_wall_floor(q,x,y,lower);
+	}
 	const PushSwitch *b = &g->relief.push;
 	return (push_block_at(g, x, y) && game_floor_at(g, b->x + 8, b->y + 8) == lower) ||
 	    wall_without_push_floor(g, x, y, lower);
@@ -407,6 +428,10 @@ bool game_wall(const Game *g, float x, float y) { return game_wall_floor(g, x, y
 
 static bool projectile_wall_floor(const Game *g, float x, float y, bool lower)
 {
+	if(x<0 || y<0 || x>=ROOM_W || y>=ROOM_H){
+		const Game *q=room_query(g,&x,&y);
+		if(q)return projectile_wall_floor(q,x,y,lower);
+	}
 	const int tx = (int)floorf(x / TILE), ty = (int)floorf(y / TILE);
 	if (!g->outside && tx >= 0 && ty >= 0 && tx < COLS && ty < ROWS &&
 	    !outline_blocked(g, x, y, lower) && (lower || !bridge_rail_at(&g->relief, x, y))) {
@@ -524,543 +549,7 @@ int game_potion_count(const Player *p)
 {
 	return p->potions + p->potion_extra[0] + p->potion_extra[1] + p->potion_extra[2];
 }
-/* Unrepresented items still use the legacy fields during the transition. */
-static bool variant_available(const Player *p, int cls, int variant, bool needs_amount)
-{
-	bool represented = false;
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		const InventorySlot *s = &p->inventory[i];
-		if (s->item_class != cls || s->item_index != variant) continue;
-		represented = true;
-		if (s->enabled && (!needs_amount || s->amount > 0)) return true;
-	}
-	return !represented;
-}
-int game_potion_selected_count(const Player *p)
-{
-	if (p->potion_kind < 0 || p->potion_kind > 3 || !variant_available(p, 36, p->potion_kind == 3 ? 4 : p->potion_kind, true)) return 0;
-	return p->potion_kind == 0 ? p->potions : p->potion_kind >= 1 && p->potion_kind <= 3 ? p->potion_extra[p->potion_kind - 1] : 0;
-}
-void game_potion_next(Player *p)
-{
-	for (int i = 0; i < 4; i++) {
-		p->potion_kind = (p->potion_kind + 1) % 4;
-		if (game_potion_selected_count(p)) return;
-	}
-}
-
-void game_ring_next(Player *p)
-{
-	for (int i = 0; i < 4; i++) { p->ring_kind = (p->ring_kind + 1) % 4; if ((p->rings & (1u << p->ring_kind)) && variant_available(p, 38, p->ring_kind, false)) return; }
-}
-
-static int orb_total(const Player *p) { return p->orbs[0] + p->orbs[1] + p->orbs[2]; }
-void game_orb_next(Player *p)
-{
-	for (int i = 0; i < 3; i++) { p->orb_kind = (p->orb_kind + 1) % 3; if (p->orbs[p->orb_kind] && variant_available(p, 33, p->orb_kind, true)) return; }
-}
-
-static uint32_t rod_mask(const Player *p) { return p->rod_owned | ((p->items & ITEM_ROD) ? (1u << 2) : 0); }
-static bool food_available(const Player *p)
-{
-	for (int i = 0; i < FOOD_COUNT; i++) if (p->food[i] > 0 && variant_available(p, 13, i, true)) return true;
-	return false;
-}
-void game_rod_next(Player *p)
-{
-	for (int i = 0; i < 6; i++) { p->rod_kind = (p->rod_kind + 1) % 6; if ((rod_mask(p) & (1u << p->rod_kind)) && variant_available(p, 39, p->rod_kind, false)) return; }
-}
-
-static int available_consumable(const Player *p, int cls);
-static int available_soda(const Player *p);
-
-bool game_select_available_variant(Player *p, int use)
-{
-	switch (use) {
-	case USE_ROD:
-		for (int i = 0; i < 6; i++) { if ((rod_mask(p) & (1u << p->rod_kind)) && variant_available(p, 39, p->rod_kind, false)) return true; p->rod_kind = (p->rod_kind + 1) % 6; } return false;
-	case USE_RING:
-		for (int i = 0; i < 4; i++) { if ((p->rings & (1u << p->ring_kind)) && variant_available(p, 38, p->ring_kind, false)) return true; p->ring_kind = (p->ring_kind + 1) % 4; } return false;
-	case USE_POTION:
-		for (int i = 0; i < 4; i++) { if (game_potion_selected_count(p) > 0) return true; p->potion_kind = (p->potion_kind + 1) % 4; } return false;
-	case USE_ORB:
-		for (int i = 0; i < 3; i++) { if (p->orbs[p->orb_kind] > 0 && variant_available(p, 33, p->orb_kind, true)) return true; p->orb_kind = (p->orb_kind + 1) % 3; } return false;
-	case USE_FOOD: return food_available(p);
-	case USE_ANTIDOTE: return p->antidotes > 0 && variant_available(p, 36, 3, true);
-	case USE_SODA: return available_soda(p) >= 0;
-	case USE_COUPON: return available_consumable(p, 48) >= 0;
-	default: return false;
-	}
-}
-
-static void inventory_refresh_use(Player *p, int use)
-{
-	if (game_select_available_variant(p, use)) p->stolen_items &= ~(1u << use);
-}
-
-/* Inventory_MaxSlots_Useable counts the item types Link carries; the port's usable kinds are the four tools, potions, food and the antidote. */
-int inventory_columns(int bag_level, bool extra_start)
-{
-	return bag_level <= 0 ? (extra_start ? 8 : 7) : 6;
-}
-
-int inventory_capacity(int bag_level, bool extra_start)
-{
-	return bag_level <= 0 ? (extra_start ? 16 : 14) : bag_level == 1 ? 18 : 24;
-}
-
-int inventory_find_slot(const InventorySlot *slots, int bag_level, bool extra_start, bool gem_bag, int item_class, int item_index, int item_type)
-{
-	if (!slots || item_class < 0 || item_class >= 49 || item_index < 0 || item_type < 1 || item_type > 5) return -1;
-	/* An existing item wins over any empty slot, even if the grid is full. */
-	if (item_type != 5) for (int i = 0; i < INVENTORY_SLOT_COUNT; i++)
-		if (slots[i].enabled && slots[i].item_class == item_class && (item_type == 2 || slots[i].item_index == item_index)) return i;
-	if (gem_bag && (item_class == 14 || item_class == 23))
-		for (int i = 32; i < INVENTORY_SLOT_COUNT; i++) if (slots[i].item_class == -1) return i;
-	for (int i = inventory_columns(bag_level, extra_start); i < inventory_capacity(bag_level, extra_start); i++)
-		if (slots[i].item_class == -1) return i;
-	return -1;
-}
-
-/* Food stacks by variant; each potion has its own case in the original. */
-static int consumable_slot(const Player *p, int cls, int variant)
-{
-	return inventory_find_slot(p->inventory, p->bag, p->extra_start_slots, false, cls, variant, cls == 36 ? 5 : 3);
-}
-
-static void consumable_add(Player *p, int slot, int cls, int variant, int amount)
-{
-	InventorySlot *s = &p->inventory[slot];
-	if (s->item_class == -1) *s = (InventorySlot){ cls, variant, 0, 1 };
-	s->amount += amount;
-}
-
-static bool consumable_remove_at(Game *g, int i, int cls, int variant)
-{
-	Player *p = &g->p;
-	if (i < 0 || i >= INVENTORY_SLOT_COUNT) return false;
-	InventorySlot *s = &p->inventory[i];
-	if (s->item_class != cls || s->item_index != variant || !s->enabled || s->amount <= 0) return false;
-	if (--s->amount == 0) {
-		bool reserved = false;
-		for (int j = 0; j < MAX_ENEMIES; j++) {
-			const Enemy *e = &g->enemies[j];
-			if (e->stolen && e->stolen_unit && e->stolen_kind == STOLEN_ITEM && e->stolen_slot == i + 1) { reserved = true; break; }
-		}
-		if (p->equipped_cell == i + 1) p->equipped_cell = 0;
-		if (reserved) s->enabled = 0;
-		else *s = (InventorySlot){ -1, -1, 0, 1 };
-	}
-	return true;
-}
-
-static void consumable_remove(Game *g, int cls, int variant)
-{
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) if (consumable_remove_at(g, i, cls, variant)) return;
-}
-
-static int held_consumable(const Game *g, int cls, int variant)
-{
-	int held = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
-		const Enemy *e = &g->enemies[i];
-		if (!e->stolen || !e->stolen_unit || e->stolen_kind != STOLEN_ITEM || e->stolen_slot <= 0 || e->stolen_slot > INVENTORY_SLOT_COUNT) continue;
-		const InventorySlot *s = &g->p.inventory[e->stolen_slot - 1];
-		if (s->item_class == cls && s->item_index == variant) held++;
-	}
-	return held;
-}
-
-/* Classes and variants used by the existing chest and shop rewards. */
-static int reward_cell(const Player *p, int what)
-{
-	int cls, variant = 0, type;
-	switch (what) {
-	case GOT_BOOMERANG: cls = 6; type = 1; break;
-	case GOT_BOW: cls = 7; type = 2; break;
-	case GOT_HOOKSHOT: cls = 19; type = 1; break;
-	case GOT_ROD: cls = 39; variant = 2; type = 4; break;
-	default: return -2;
-	}
-	return inventory_find_slot(p->inventory, p->bag, p->extra_start_slots, false, cls, variant, type);
-}
-
-static void reward_store(Player *p, int cell, int what)
-{
-	if (cell < 0) return;
-	int cls = what == GOT_BOOMERANG ? 6 : what == GOT_BOW ? 7 : what == GOT_HOOKSHOT ? 19 : 39;
-	p->inventory[cell] = (InventorySlot){ cls, what == GOT_ROD ? 2 : 0, what == GOT_ROD ? 16 : 0, 1 };
-}
-
-static void inventory_set_amount(Player *p, int cls, int variant, int amount)
-{
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		InventorySlot *s = &p->inventory[i];
-		if (s->item_class == cls && s->item_index == variant) { s->amount = amount; return; }
-	}
-}
-
-const char *game_soda_name(int flavor)
-{
-	static const char *const names[SODA_FLAVORS] = {
-		"Popsi", "Kitty Cola", "Gator Gush", "Grape Rush", "Alien NRG", "Mangoba", "Pinky Drinky", "Blue Goo", "Power Thirst",
-		"Crantastic", "Omega Juice", "Berry Blast", "Brute Beer", "Orange Burst", "Tropic Sip", "Creamy Crush", "Dr.Drank", "Island Fizz",
-		"Melon Slurp", "Bug Chug", "Kwench", "Burple", "Brite", "Quick Buzz", "Buzz Ale", "Korok Delight", "Minish Mix"
-	};
-	return flavor >= 0 && flavor < SODA_FLAVORS ? names[flavor] : "Soda";
-}
-
-const char *game_coupon_name(int variant)
-{
-	static const char *const names[COUPON_TYPES] = {
-		"15% off coupon", "30% off coupon", "50% off coupon",
-		"Magic coupon", "Food coupon", "Treasure coupon"
-	};
-	return variant >= 0 && variant < COUPON_TYPES ? names[variant] : "Coupon";
-}
-
-static int available_consumable(const Player *p, int cls)
-{
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		const InventorySlot *s = &p->inventory[i];
-		if (s->item_class == cls && s->enabled && s->amount > 0) return i;
-	}
-	return -1;
-}
-
-static int available_soda(const Player *p) { return available_consumable(p, 35); }
-
-static int stock_slot(const Player *p, int cap, int cls, int v, int amount, int held)
-{
-	if (v < 0 || v >= (cls == 35 ? SODA_FLAVORS : COUPON_TYPES) || amount <= 0 || amount > 99) return -1;
-	const int slot = consumable_slot(p, cls, v);
-	if (slot < 0 || slot >= inventory_capacity(p->bag, p->extra_start_slots)) return -1;
-	const InventorySlot *s = &p->inventory[slot];
-	if (!s->enabled || s->amount + held + amount > 99) return -1;
-	if (s->item_class == -1 && game_slots_used(p) >= cap) return -1;
-	return slot;
-}
-
-static int soda_slot(const Game *g, const Player *p, int cap, int flavor, int amount)
-{
-	return stock_slot(p, cap, 35, flavor, amount, held_consumable(g, 35, flavor));
-}
-
-bool game_inventory_add_coupon(Player *p, int cap, int variant)
-{
-	const int slot = stock_slot(p, cap, 48, variant, 1, 0);
-	if (slot < 0) return false;
-	consumable_add(p, slot, 48, variant, 1);
-	return true;
-}
-
-static bool give_treasure_bag(Player *p)
-{
-	if (p->items & ITEM_GEM_BAG) return false;
-	p->items |= ITEM_GEM_BAG;
-	game_inventory_sync_gems(p);
-	return true;
-}
-
-int game_inventory_item_use(const InventorySlot *s)
-{
-	if (!s || s->item_class < 0) return -1;
-	switch (s->item_class) {
-	case 4: case 5: return USE_BOMB;
-	case 6: return USE_BOOMERANG;
-	case 7: return USE_BOW;
-	case 19: return USE_HOOKSHOT;
-	case 39: return USE_ROD;
-	case 36: return s->item_index == 3 ? USE_ANTIDOTE : USE_POTION;
-	case 13: return USE_FOOD;
-	case 35: return USE_SODA;
-	case 48: return USE_COUPON;
-	case 38: return USE_RING;
-	case 9: return USE_CAPE;
-	case 33: return USE_ORB;
-	default: return -1;
-	}
-}
-
-int game_inventory_equipped(const Player *p)
-{
-	const int i = p->equipped_cell - 1;
-	if (i < 0 || i >= INVENTORY_SLOT_COUNT) return 0;
-	const InventorySlot *s = &p->inventory[i];
-	if (!s->enabled || game_inventory_item_use(s) != p->sel || !game_item_owned(p, p->sel)) return 0;
-	int variant = s->item_index;
-	if ((p->sel == USE_ROD && variant != p->rod_kind) || (p->sel == USE_RING && variant != p->ring_kind) ||
-	    (p->sel == USE_ORB && variant != p->orb_kind) || (p->sel == USE_POTION && variant != (p->potion_kind == 3 ? 4 : p->potion_kind))) return 0;
-	return i + 1;
-}
-
-int game_bow_variant(const Player *p)
-{
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++)
-		if (p->inventory[i].item_class == 7 && p->inventory[i].item_index == 1) return 1;
-	return 0;
-}
-
-void game_inventory_compact(Game *g)
-{
-	Player *p = &g->p;
-	const int first = inventory_columns(p->bag, p->extra_start_slots);
-	InventorySlot ordered[32];
-	int remap[32] = {0};
-	for (int i = 0; i < 32; i++) ordered[i] = (InventorySlot){ -1, -1, 0, 1 };
-	/* Keep any excess from older saves rather than discarding it. */
-	int to = first;
-	for (int from = 0; from < 32; from++) {
-		if (p->inventory[from].item_class < 0) continue;
-		if (to >= 32) return;
-		ordered[to] = p->inventory[from];
-		remap[from] = ++to;
-	}
-	memcpy(p->inventory, ordered, sizeof ordered);
-	if (p->equipped_cell > 0 && p->equipped_cell <= 32) p->equipped_cell = remap[p->equipped_cell - 1];
-	for (int i = 0; i < MAX_ENEMIES; i++) {
-		int cell = g->enemies[i].stolen_slot;
-		if (cell > 0 && cell <= 32) g->enemies[i].stolen_slot = remap[cell - 1];
-	}
-}
-
-static bool gem_bag_item(int cls) { return cls == 14 || cls == 23; }
-
-static int treasure_cell(const Player *p, int cls, int variant)
-{
-	return inventory_find_slot(p->inventory, p->bag, p->extra_start_slots,
-	    (p->items & ITEM_GEM_BAG) != 0, cls, variant, 3);
-}
-
-bool game_inventory_add_treasure(Player *p, int cap, int cls, int variant, int amount)
-{
-	const bool gem = cls == 14 && variant >= 0 && variant < GEM_TYPES;
-	const bool fragment = cls == 23 && variant >= 0 && variant <= KINSTONE_UNTYPED;
-	if ((!gem && !fragment) || amount <= 0) return false;
-	int cell = treasure_cell(p, cls, variant);
-	if (cell < 0) return false;
-	InventorySlot *s = &p->inventory[cell];
-	if (cell < 32 && s->item_class < 0 && game_slots_used(p) >= cap) return false;
-	int *stock = gem ? &p->gems[variant] : variant == KINSTONE_UNTYPED ? &p->loot[LOOT_KINSTONE] : NULL;
-	int existing = stock ? *stock : s->item_class == cls ? s->amount : 0;
-	if (amount > MAX_LOOT - existing) return false;
-	if (stock) *stock += amount;
-	*s = (InventorySlot){ cls, variant, existing + amount, 1 };
-	return true;
-}
-
-static void inventory_update_gem_counts(Player *p)
-{
-	/* Reconcile the legacy gem counters without discarding typed fragments. */
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		InventorySlot *s = &p->inventory[i];
-		if (s->item_class == 14 && s->item_index >= 0 && s->item_index < GEM_TYPES)
-			s->amount = p->gems[s->item_index];
-		else if (s->item_class == 23 && s->item_index == KINSTONE_UNTYPED)
-			s->amount = p->loot[LOOT_KINSTONE];
-		if (gem_bag_item(s->item_class) && s->amount <= 0) *s = (InventorySlot){ -1, -1, 0, 1 };
-	}
-}
-
-void game_inventory_sync_gems(Player *p)
-{
-	inventory_update_gem_counts(p);
-	if (p->items & ITEM_GEM_BAG) {
-		int to = 32;
-		for (int from = 0; from < 32 && to < INVENTORY_SLOT_COUNT; from++) {
-			if (!gem_bag_item(p->inventory[from].item_class)) continue;
-			while (to < INVENTORY_SLOT_COUNT && p->inventory[to].item_class != -1) to++;
-			if (to == INVENTORY_SLOT_COUNT) break;
-			p->inventory[to++] = p->inventory[from];
-			p->inventory[from] = (InventorySlot){ -1, -1, 0, 1 };
-		}
-	}
-	for (int v = 0; v <= GEM_TYPES; v++) {
-		const bool legacy = v == GEM_TYPES;
-		const int cls = legacy ? 23 : 14, variant = legacy ? KINSTONE_UNTYPED : v;
-		const int amount = legacy ? p->loot[LOOT_KINSTONE] : p->gems[v];
-		if (!amount) continue;
-		int cell = treasure_cell(p, cls, variant);
-		if (cell >= 0 && p->inventory[cell].item_class == -1)
-			p->inventory[cell] = (InventorySlot){ cls, variant, amount, 1 };
-	}
-}
-
-static int inventory_unrepresented(const Player *p, int cls, int v, int amount, bool separate)
-{
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		const InventorySlot *s = &p->inventory[i];
-		if (s->item_class != cls || (cls != 7 && s->item_index != v)) continue;
-		if (!separate) return 0;
-		if (s->enabled) amount -= s->amount;
-	}
-	return amount > 0 ? amount : 0;
-}
-
-int game_slots_used(const Player *p)
-{
-	int n = (p->quest.items & VQ_POWDER) != 0;
-	for (int i = 0; i < 32; i++) if (p->inventory[i].item_class > 0) n++;
-	if (p->items & ITEM_BOOMERANG) n += inventory_unrepresented(p, 6, 0, 1, false);
-	if (p->items & ITEM_BOW) n += inventory_unrepresented(p, 7, 0, 1, false);
-	if (p->items & ITEM_HOOKSHOT) n += inventory_unrepresented(p, 19, 0, 1, false);
-	if (p->items & ITEM_CAPE) n += inventory_unrepresented(p, 9, 0, 1, false);
-	for (int i = 0; i < 6; i++) if (rod_mask(p) & (1u << i)) n += inventory_unrepresented(p, 39, i, 1, false);
-	for (int i = 0; i < 4; i++) if (p->rings & (1u << i)) n += inventory_unrepresented(p, 38, i, 1, false);
-	for (int i = 0; i < 3; i++) if (p->orbs[i]) n += inventory_unrepresented(p, 33, i, 1, false);
-	for (int i = 0; i < FOOD_COUNT; i++) if (p->food[i]) n += inventory_unrepresented(p, 13, i, 1, false);
-	n += inventory_unrepresented(p, 36, 0, p->potions, true);
-	n += inventory_unrepresented(p, 36, 1, p->potion_extra[0], true);
-	n += inventory_unrepresented(p, 36, 2, p->potion_extra[1], true);
-	n += inventory_unrepresented(p, 36, 3, p->antidotes, true);
-	n += inventory_unrepresented(p, 36, 4, p->potion_extra[2], true);
-	return n;
-}
-
-int game_arrow_capacity(const Player *p) { return p->items & ITEM_ARROW_QUIVER ? 80 : 40; }
-int game_bomb_capacity(const Player *p) { return p->items & ITEM_BOMB_BAG ? 16 : 8; }
-/* Reserve space for anything currently held by a Pikit, including when rewards arrive. */
-static int arrow_room(const Game *g) { int n = game_arrow_capacity(&g->p) - game_stolen_ammo(g, STOLEN_ARROWS); return n > 0 ? n : 0; }
-static int bomb_room(const Game *g) { int n = game_bomb_capacity(&g->p) - game_stolen_ammo(g, STOLEN_BOMBS); return n > 0 ? n : 0; }
-static int add_stock(int current, int amount, int cap) { return current >= cap ? current : current + amount > cap ? cap : current + amount; }
-
-int game_slot_cap(const Game *g) { return inventory_capacity(g->p.bag, g->p.extra_start_slots) - inventory_columns(g->p.bag, g->p.extra_start_slots) - (g->opt[GO_START_SLOTS] & 3); }
-
-bool game_quest_receive(Game *g, uint32_t item)
-{
-	if (!g || !item || (item & (item - 1)) || (item & ~VQ_ITEMS_MASK) || (g->p.quest.items & item)) return false;
-	if (item == VQ_POWDER && game_slots_used(&g->p) >= game_slot_cap(g)) return false;
-	g->p.quest.items |= item; return true;
-}
-
-int game_quest_exchange(Game *g, int actor, bool accept)
-{
-	if (!g) return VQ_UNAVAILABLE;
-	bool fits = actor != VQ_POTION_KEEPER || (g->p.quest.items & VQ_POWDER) || game_slots_used(&g->p) < game_slot_cap(g);
-	return village_quest_exchange(&g->p.quest, actor, accept, fits);
-}
-
-static bool inventory_cell_fits_in(const Player *p, int cap, int i)
-{
-	return i >= 0 && (i >= 32 || p->inventory[i].item_class >= 0 || game_slots_used(p) < cap);
-}
-
-static bool inventory_cell_fits(const Game *g, int i)
-{
-	return inventory_cell_fits_in(&g->p, game_slot_cap(g), i);
-}
-
-static bool slot_free(const Game *g, int what)
-{
-	const Player *p = &g->p;
-	int i = reward_cell(p, what);
-	if (i != -2) return inventory_cell_fits(g, i);
-	if (what == GOT_POTION || what == GOT_ANTIDOTE)
-		return inventory_cell_fits(g, consumable_slot(p, 36, what == GOT_POTION ? 0 : 3));
-	if (what == GOT_FOOD) {
-		for (int v = 0; v < FOOD_COUNT; v++) if (inventory_cell_fits(g, consumable_slot(p, 13, v))) return true;
-		return false;
-	}
-	return true;
-}
-
-const Mask SHOT_MASK = { -3, -3, 2, 2, 0, 0, 0, 0 };
-
-/* Sample every tile or rail quadrant touched by the box, including its far edges. */
-bool box_clear_floor(const Game *g, float x, float y, const Mask *m, int margin, bool lower)
-{
-	if (g->outside) {
-		const Box a = { .l = x + (float)m->l - margin, .t = y + (float)m->t - margin, .r = x + (float)m->r + 1 + margin, .b = y + (float)m->b + 1 + margin };
-		return !outside_hit(g, g->room, &a);
-	}
-	const float l = x + (float)m->l - margin, t = y + (float)m->t - margin;
-	const float r = x + (float)m->r + 1 + margin - 0.01f, b = y + (float)m->b + 1 + margin - 0.01f;
-	const int stride = g->relief.nbridges ? 4 : g->relief.has_rails || g->relief.has_solids || g->relief.push.present || g->relief.altar.w || pezo_here(g) || (g->relief.exact_outline || g->relief.exact_lower) ? WALL_STEP : TILE;
-	for (float py = t; py <= b + stride; py += stride) {
-		float cy = py > b ? b : py;
-		for (float px = l; px <= r + stride; px += stride)
-			if (game_wall_floor(g, px > r ? r : px, cy, lower)) return false;
-	}
-	return true;
-}
-
-bool box_clear(const Game *g, float x, float y, const Mask *m, int margin)
-{
-	return box_clear_floor(g, x, y, m, margin, g->p.lower_floor);
-}
-
-bool box_free(const Game *g, float x, float y, const Mask *m) { return box_clear(g, x, y, m, 0); }
-
-
-static const uint8_t ENEMY_WEIGHT[EN_COUNT][13] = {
-	[EN_OCTOROK] = { 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0 },
-	[EN_KEESE] = { 0, 0, 1, 1, 2, 1, 0, 0, 2, 2, 0, 0, 0 },
-	[EN_ROPE] = { 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0 },
-	[EN_ZOL] = { 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0 },
-	[EN_RAT] = { 0, 0, 2, 1, 1, 2, 0, 0, 1, 0, 0, 0, 0 },
-	[EN_SOLDIER] = { 0, 3, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-	[EN_CRAB] = { 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0 },
-	[EN_HOARDER] = { 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 3, 0 },
-	[EN_POPO] = { 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0 },
-	[EN_GIBDO] = { 0, 0, 0, 0, 2, 0, 0, 3, 0, 0, 0, 0, 0 },
-	[EN_BUZZ] = { 0, 0, 0, 0, 0, 1, 0, 2, 1, 0, 0, 0, 0 },
-	[EN_ROPA] = { 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 1 },
-	[EN_TEKTITE] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2 },
-	[EN_HARDHAT] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0 },
-	[EN_SNAP] = { 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2 },
-	[EN_POE] = { 0, 0, 0, 0, 2, 0, 0, 0, 2, 1, 0, 0, 2 },
-	[EN_MINIMOLDORM] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0 },
-	[EN_BLOB] = { 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0 },
-	[EN_BARI] = { 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 2 },
-	[EN_ARMOS] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3 },
-	[EN_LEEVER] = { 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0 },
-	[EN_WIZZROBE] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 2 },
-	[EN_KODONGO] = { 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 3, 1 },
-	[EN_HELMASAUR] = { 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0 },
-	[EN_EYEGORE] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0 },
-	[EN_GELDMAN] = { 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0 },
-	[EN_GORIYA] = { 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0 },
-	[EN_ZAZAK] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0 },
-	[EN_ZIRRO] = { 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1 },
-	[EN_BUBBLE] = { 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 0, 1, 1 },
-	[EN_SKELETON] = { 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0 },
-	[EN_HINOX] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5 },
-	[EN_ADVANCED] = { 0, 2, 3, 3, 2, 0, 0, 0, 0, 2, 0, 0, 5 },
-	[EN_MACE] = { 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2 },
-	[EN_PIKIT] = { 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0 },
-	[EN_HOVER] = { 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0 },
-	[EN_KYAMERON_EMITTER] = { 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0 },
-};
-
-int game_hazard_weight(int level, int type)
-{
-	static const uint8_t weights[4][13] = {
-		{0,0,0,0,0,1,0,1,1,1,0,1,1},
-		{0,0,0,0,0,0,0,2,1,1,0,1,1},
-		{0,0,0,0,0,0,0,3,3,3,0,0,4},
-		{0,0,0,0,0,0,0,1,1,1,0,1,1},
-	};
-	if (type == EN_ROLLING_SPIKE) return level >= 7 && level <= 12 && level != 10 ? 1 : 0;
-	if (type == EN_GURU || type == EN_GURU_BAR) return level == 4 || level == 7 || level == 8 || level == 11 || level == 12 ? 1 : level == 9 ? 2 : 0;
-	return level >= 1 && level <= 12 && type >= EN_CANNON && type <= EN_SPIKEBLOCK ? weights[type - EN_CANNON][level] : 0;
-}
-
-int game_stolen_rupees(const Game *g)
-{
-	int n = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) if (g->enemies[i].stolen_kind == STOLEN_RUPEES) n += g->enemies[i].stolen;
-	return n;
-}
-int game_stolen_ammo(const Game *g, int kind)
-{
-	int n = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) if (g->enemies[i].stolen_kind == kind) n += g->enemies[i].stolen;
-	return n;
-}
-void game_restore_stolen(Game *g)
-{
-	for (int i = 0; i < MAX_ENEMIES; i++) enemy_restore_stolen(g, &g->enemies[i]);
-}
+#include "inventory_cells.inc"
 
 int game_enemy_weight(int level, int type)
 {
@@ -2002,7 +1491,7 @@ static bool near_door(const Game *g, float x, float y)
 
 static bool enemy_overlaps_prop(const Game *g, int x, int y, int width, bool lower)
 {
-	for(int i=0;i<MAX_ENEMIES;i++) {
+	for(int i=0;i<MAX_ACTORS;i++) {
 		const Enemy *e=&g->enemies[i];
 		if(e->alive && e->lower==lower && mask_overlap_rect(enemy_mask(e),e->x,e->y,
 		    x*TILE,y*TILE,(x+width)*TILE,(y+1)*TILE)) return true;
@@ -2284,7 +1773,7 @@ static void wall_lights(const Game *g, int cx, int cy, const uint8_t tiles[ROWS]
 }
 
 /* One tick of the lights: the flickers wobble and a torch Link has lit grows towards its full strength. */
-static void light_step(Game *g)
+static void light_step_local(Game *g)
 {
 	for (int i = 0; i < 1 + LIGHT_FLICKERS; i++) light_flicker(&g->flick[i], i == 0 ? 0.18f : 0.15f);
 	for (int y = 0; y < ROWS; y++)
@@ -2345,7 +1834,7 @@ int game_lights(const Game *g, LightSet *s)
 	if (!game_room_dark(g) || (g->level < 1 && !g->outside)) return 0;
 	const Player *p = &g->p;
 	const bool fading = g->intro > 0 && !g->outside;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		const Enemy *e = &g->enemies[i];
 		if (e->alive && e->type == EN_GURU) {
 			static const float rgb[3][3] = { {0.7f,0.3f,0.1f}, {0.1f,0.3f,0.7f}, {0.7f,0.1f,0.1f} };
@@ -2475,7 +1964,7 @@ static bool stopwatch_allowed(const Game *g)
 		if (id >= 0 && g->dun.rooms[id].section) return false;
 	}
 	for (int i = 0; i < MAX_PICKUPS; i++) if (g->pickups[i].alive && g->pickups[i].kind == PICK_STOPWATCH) return false;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		const Enemy *e = &g->enemies[i]; if (!e->alive) continue;
 		if (e->type == EN_GURU_BAR) return false;
 		if (e->type == EN_GURU || e->type == EN_LEEVER || e->type == EN_GELDMAN || e->type == EN_WIZZROBE ||
@@ -2642,6 +2131,7 @@ static void release_objective_key(Game *g, float x, float y)
 	}
 	*state |= LOOTED_KEY_RELEASED;
 	g->pickups[KEY_SLOT] = (Pickup){ x, y, PICK_OBJECTIVE_KEY, 600, true, 1, g->key_lower };
+ g->pickup_origin[KEY_SLOT]=g->cy*DUN_GRID+g->cx+1;
 }
 
 static bool key_chest_open(const Game *g, int cell)
@@ -2827,7 +2317,7 @@ static bool place_key_altar(Game *g, const RoomShapes *shapes, uint32_t roll)
 		g->key_x = start + key; g->key_y = y;
 		g->opened[cell] = (g->opened[cell] & 15) | OPENED_KEY_ALTAR;
 		/* Existing enemies inside the platform would be fenced in by the new rails. */
-		for (int j = 0; j < MAX_ENEMIES; j++) {
+		for (int j = 0; j < MAX_ACTORS; j++) {
 			Enemy *e = &g->enemies[j];
 			if (e->alive && e->x >= a.x - 8 && e->x < a.x + a.w + 8 && e->y >= a.y - 8 && e->y < a.y + a.h + 8) e->alive = false;
 		}
@@ -3094,7 +2584,7 @@ static void cell_merchants_and_chests(Game *g, const RoomShapes *shapes, const D
 void game_enemy_defeated(Game *g, const Enemy *e)
 {
 	if (g->outside || g->tent || g->level <= 0 || !e->spawn_id) return;
-	EnemyRoster *r = &g->enemy_roster[g->cy * DUN_GRID + g->cx];
+	EnemyRoster *r = &g->enemy_roster[e->origin_cell?e->origin_cell-1:g->cy * DUN_GRID + g->cx];
 	if (e->spawn_id <= MAX_ENEMIES) r->defeated |= UINT32_C(1) << (e->spawn_id - 1);
 	else if (e->spawn_id == MAX_ENEMIES + 1) r->wall_defeated = true;
 }
@@ -3105,7 +2595,7 @@ static void start_roster_enemy(Game *g, Enemy *e, const EnemyStart *start, int i
 	g->rng = start->rng;
 	enemy_spawn(g, e, start->type_floor & 127, start->x, start->y, start->held);
 	e->lower = (start->type_floor & 128) != 0;
-	e->spawn_id = id;
+	e->spawn_id = id; e->origin_cell = g->cy*DUN_GRID+g->cx+1;
 	g->rng = rng;
 }
 
@@ -3143,9 +2633,27 @@ static int select_spike_tracks(const Game *g, const DunRoom *room, int room_inde
 	return count;
 }
 
+static bool retry_room_model(Game *g)
+{
+ static unsigned depth;
+ if(g->room_runtime.preview || depth>=7 || g->outside || g->tent || g->level<=0)return false;
+ const int room=g->dun.map[g->cy][g->cx];if(room<0)return false;
+ const DunRoom *r=&g->dun.rooms[room];const RtChoice old=g->room_models[room];
+ if(!old.valid || r->kind!=ROOM_NORMAL || old.cls>=8 || g->level==6 || g->level==10)return false;
+ for(int i=0;i<g->njails;i++)if(g->jails[i].room==room)return false;
+ RtChoice next;RtDeck deck={0};
+ const uint32_t seed=g->seed ^ (uint32_t)(room+1)*UINT32_C(2246822519) ^ (depth+1)*UINT32_C(3266489917);
+ if(!roomtpl_plan_restricted(old.cls,r->gw,r->gh,seed,old.section,0,roomtpl_subclass(old),
+    room==g->dun.boss_adjacent,&deck,&next))return false;
+ g->room_models[room]=next;
+ for(int y=r->gy;y<r->gy+r->gh;y++)for(int x=r->gx;x<r->gx+r->gw;x++)g->enemy_roster[y*DUN_GRID+x]=(EnemyRoster){0};
+ depth++;build_cell(g);depth--;return !g->room_invalid;
+}
+
 static void build_cell(Game *g)
 {
 	memory_probe_stack();
+	if(!g->room_runtime.preview)g->room_runtime.ready=false;
 	g->gem_trade_active = false;
 	g->zora_reward = (Reward){0};
 	g->zora_tick = 0;
@@ -3482,6 +2990,7 @@ static void build_cell(Game *g)
 		}
 	}
 	memset(g->pickups, 0, sizeof g->pickups);
+ memset(g->pickup_origin,0,sizeof g->pickup_origin);
 	memset(g->enemies, 0, sizeof g->enemies);
 	memset(g->egg_drop, 0, sizeof g->egg_drop);
 	g->secret_room_live = 0;
@@ -3654,7 +3163,7 @@ static void build_cell(Game *g)
 		{
 			int track[RT_MAX_BLOCKS];
 			const int count = select_spike_tracks(g, room_data, room_index, track);
-			for (int i = 0; i < count && n < MAX_ENEMIES; i++) {
+			for (int i = 0; i < count && n < MAX_ACTORS; i++) {
 				const RtRect *q = &shapes.blocks[track[i]];
 				if (track[i] >= shapes.nblocks || q->kind != RT_SPIKE_TRACK) continue;
 				const bool horizontal = q->w > 16;
@@ -3743,9 +3252,12 @@ static void build_cell(Game *g)
 				    game_floor_at(g, px, py) == (edge->lower[k] != 0)) g->tiles[y][x] = 0;
 			}
 	}
-	for(int attempt=0;attempt<3 && !cell_routes(g,false);attempt++)
-		if(cell_routes(g,true))break;
+	g->room_invalid=!game_finalize_routes(g);
+	if(g->room_invalid && retry_room_model(g))return;
+	if(g->room_invalid){g->events|=EV_ERROR;return;}
 	mark_seen(g);
+	room_runtime_init(g);
+	if(g->room_invalid){if(retry_room_model(g))return;g->events|=EV_ERROR;}
 }
 
 #include "routes.inc"
@@ -3759,15 +3271,17 @@ bool game_view_cell(const Game *g, int cx, int cy, Game *view)
 	    g->cx < 0 || g->cx >= DUN_GRID || g->cy < 0 || g->cy >= DUN_GRID) return false;
 	const int room = g->dun.map[g->cy][g->cx];
 	if (room < 0 || g->dun.map[cy][cx] != room) return false;
-	*view = *g;
+	game_scene_copy(view,g);
 	view->p.x += (g->cx - cx) * ROOM_W;
 	view->p.y += (g->cy - cy) * ROOM_H;
 	view->cx = cx; view->cy = cy;
 	view->trans.active = false;
 	view->auto_t = 0;
-	build_cell(view);
-	return true;
+	if(!room_view_geometry(g,cx,cy,view))build_cell(view);
+	return !view->room_invalid;
 }
+
+#include "room_state.inc"
 
 /* Open special rooms still get a compatible reward model with No Shops. */
 static void strip_shops(Game *g, uint32_t seed)
@@ -3825,7 +3339,7 @@ static bool begin_level(Game *g, int level, uint32_t seed, int tmpl)
 		}
 	}
 	unstick(g);
-	return true;
+	return !g->room_invalid;
 }
 
 /* Each class hands out its templates in the player's shuffled order, as the original's Dungeon_PickTemplateIndex does. */
@@ -3921,7 +3435,7 @@ bool game_restore(Game *g, int level, uint32_t seed, int cx, int cy, const uint3
 	g->p.lower_floor = false;
 	g->warp_lock = true;
 	build_cell(g);
-	return true;
+	return !g->room_invalid;
 }
 
 static void build_room_from_data(Game *g, const RoomData *r)
@@ -3929,8 +3443,8 @@ static void build_room_from_data(Game *g, const RoomData *r)
 	int n = 0;
 	for (int y = 0; y < ROWS; y++)
 		for (int x = 0; x < COLS; x++) g->tiles[y][x] = r->solid[y][x] ? 1 : 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) g->enemies[i].alive = false;
-	for (int i = 0; i < r->ninst && n < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) g->enemies[i].alive = false;
+	for (int i = 0; i < r->ninst && n < MAX_ACTORS; i++) {
 		if (r->inst[i].type != INST_ENEMY) continue;
 		enemy_spawn(g, &g->enemies[n], EN_OCTOROK, r->inst[i].x, r->inst[i].y, DROP_NONE);
 		n++;
@@ -3946,6 +3460,7 @@ static void build_room(Game *g, int room)
 {
 	kinstone_reset(g);
 	memset(g->pickups, 0, sizeof g->pickups);
+ memset(g->pickup_origin,0,sizeof g->pickup_origin);
 	if (g->carry_bomb) { g->p.carry = false; if (g->p.state == PS_LIFT) g->p.state = PS_FREE; g->carry_bomb = 0; }
 	memset(g->bombs, 0, sizeof g->bombs);
 	memset(g->shots, 0, sizeof g->shots);
@@ -3967,7 +3482,7 @@ static void build_room(Game *g, int room)
 		int x = 2 + rand() % (COLS - 4), y = 2 + rand() % (ROWS - 4);
 		if (abs(x - COLS / 2) > 1 || abs(y - ROWS / 2) > 1) g->tiles[y][x] = 1;
 	}
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		*e = (Enemy){ 0 };
 		if (i >= 3 + room % 3) continue;
@@ -3987,6 +3502,7 @@ static void build_outside(Game *g)
 	memset(g->effects, 0, sizeof g->effects);
 	g->medallion_tick = g->shake_ticks = g->powder_tick = 0;
 	memset(g->pickups, 0, sizeof g->pickups);
+ memset(g->pickup_origin,0,sizeof g->pickup_origin);
 	if (g->carry_bomb) { g->p.carry = false; if (g->p.state == PS_LIFT) g->p.state = PS_FREE; g->carry_bomb = 0; }
 	memset(g->bombs, 0, sizeof g->bombs);
 	memset(g->shots, 0, sizeof g->shots);
@@ -4045,6 +3561,7 @@ static int normal_pickup_limit(const Game *g)
 {
 	/* Keep the ordinary loot limit; the extra slots are for source rupee patterns. */
 	if (game_room_kind(g) == ROOM_SECRET_RUPEE) return MAX_PICKUPS;
+ if(room_live(g))return g->room_runtime.count*8<KEY_SLOT?g->room_runtime.count*8:KEY_SLOT;
 	return g->level > 0 && !g->outside && g->key_x >= 0 ? 7 : 8;
 }
 
@@ -4054,6 +3571,7 @@ static void spawn_pickup_floor(Game *g, float x, float y, int kind, int amount, 
 		if (g->pickups[i].alive) continue;
 		g->pickups[i] = (Pickup){ x, y, kind, 600, true, amount, lower };
 		g->egg_drop[i] = 0;
+  g->pickup_origin[i]=0;
 		return;
 	}
 }
@@ -4085,7 +3603,11 @@ void game_drop_item_floor(Game *g, float x, float y, int item, int from, bool lo
 	    (from == 15 && (item == DROP_LARGE_MAGIC || item == DROP_KINSTONE || item == DROP_ORB ||
 	     item == DROP_GEM || item == DROP_SODA))) item = pick_drop(g, false, game_rnd(g));
 	switch (item) {
-	case HELD_OBJECTIVE_KEY: release_objective_key(g, x, y); break;
+	case HELD_OBJECTIVE_KEY: {
+  const int cx=g->cx,cy=g->cy,old=room_context_enter(g,x,y);
+  release_objective_key(g,x+(cx-g->cx)*ROOM_W,y+(cy-g->cy)*ROOM_H);
+  room_context_leave(g,old);break;
+ }
 	case HELD_KEY: spawn_pickup_floor(g, x, y, PICK_KEY, 1, lower); break;
 	case DROP_RUPEE: spawn_pickup_floor(g, x, y, PICK_RUPEE, combat_rupee_amount(from, game_rnd(g)), lower); break;
 	case DROP_HEART: spawn_pickup_floor(g, x, y, PICK_HEART, HP_HEART, lower); break;
@@ -4119,6 +3641,20 @@ void game_drop_item_floor(Game *g, float x, float y, int item, int from, bool lo
 	}
 }
 
+/* A defeated key carrier may be in a neighbouring cell or may have walked
+   away from its original key site. Resolve the persistent key in its source. */
+void game_drop_enemy_item(Game *g,const Enemy *e)
+{
+ int old=-1;
+ if(e->held==HELD_OBJECTIVE_KEY && e->origin_cell){
+  const int cell=e->origin_cell-1;
+  old=room_context_enter(g,(cell%DUN_GRID-g->cx)*ROOM_W+128,(cell/DUN_GRID-g->cy)*ROOM_H+128);
+ }
+ if(e->held==HELD_OBJECTIVE_KEY)release_objective_key(g,e->x,e->y);
+ else game_drop_item_floor(g,e->x,e->y,e->held,game_enemy_def(e->type)->from,e->lower);
+ room_context_leave(g,old);
+}
+
 void game_drop_item(Game *g, float x, float y, int item, int from)
 {
 	game_drop_item_floor(g, x, y, item, from, g->p.lower_floor);
@@ -4131,7 +3667,7 @@ static bool chicken_lift(Game *g)
 	const float x = p->x + DIR_DX[p->dir] * 14, y = p->y + LINK_ORIGIN_Y + DIR_DY[p->dir] * 13;
 	int target = -1;
 	float nearest = 1e6f;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (!e->alive || e->type != EN_CHICKEN || e->lower != p->lower_floor ||
 		    !mask_overlap_circle(enemy_mask(e), e->x, e->y - e->z, x, y, 8)) continue;
@@ -4370,6 +3906,10 @@ static void change_cell(Game *g, int side)
 		g->events |= EV_STAIRS;
 		return;
 	}
+	/* Keep a rollback only for genuine room changes; internal rebases never
+	   rebuild. A rejected destination cannot strand Link inside its walls. */
+	static Game before;
+	game_scene_copy(&before,g);before.room_runtime=g->room_runtime;
 	/* A doorway keeps Link on its own floor. Only stairs and warps change it. */
 	g->cx = nx; g->cy = ny;
 	if (side == SIDE_LEFT) p->x = ROOM_W - 12;
@@ -4378,6 +3918,7 @@ static void change_cell(Game *g, int side)
 	else p->y = 12;
 	g->warp_lock = false;
 	build_cell(g);
+	if(g->room_invalid){*g=before;g->events|=EV_ERROR;g->got=GOT_SEALED_DOOR;g->got_timer=90;return;}
 	unstick(g);
 }
 
@@ -4689,6 +4230,10 @@ static bool village_npc_action(Game *g)
    stair throat and projected upper door approaches replace that floor. */
 bool game_floor_supports(const Game *g, float x, float feet, bool lower)
 {
+	if(x<0 || feet<0 || x>=ROOM_W || feet>=ROOM_H){
+		const Game *q=room_query(g,&x,&feet);
+		if(q)return game_floor_supports(q,x,feet,lower);
+	}
 	if (lower || g->outside || g->level <= 0 || !g->relief.split_floor) return true;
 	const RoomRelief *r = &g->relief;
 	return !floor_at(r, x, feet) || on_bridge(r, x, feet) ||
@@ -4699,7 +4244,7 @@ static bool player_free(const Game *g, float x, float y)
 {
 	if (!game_floor_supports(g, x, y + LINK_ORIGIN_Y, g->p.lower_floor)) return false;
 	if (!box_free(g, x, y + LINK_ORIGIN_Y, &MASK_LINK_WALL)) return false;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		const Enemy *e = &g->enemies[i];
 		if (e->alive && e->type == EN_GURU_BAR && e->lower == g->p.lower_floor &&
 		    mask_overlap_rect(&MASK_LINK_WALL, x, y + LINK_ORIGIN_Y, e->x - 8, e->y - 8, e->x + 8, e->y + 8)) return false;
@@ -4742,323 +4287,7 @@ static bool find_fall_spot(Game *g)
 	return g->fall_valid;
 }
 
-static const int SIDE_DIR[4] = { DIR_UP, DIR_RIGHT, DIR_DOWN, DIR_LEFT };
-#define AUTO_FRAMES 12 /* after the scroll Link walks this many ticks on his own (11 when he came out of a top door) */
-
-static bool horizontal(int side) { return side == SIDE_LEFT || side == SIDE_RIGHT; }
-
-/* CheckRoomTransition's thresholds. Link's origin is his feet, LINK_ORIGIN_Y below the position. In a doorway he is taken over 40 pixels
-   from the left and right edges, 52 from the top and 30 from the bottom; between the cells of one big room, 16 and 28. */
-static bool past_edge(const Player *p, int side, bool open)
-{
-	const float feet = p->y + LINK_ORIGIN_Y;
-	switch (side) {
-	case SIDE_LEFT: return p->x < (open ? 16 : 40);
-	case SIDE_RIGHT: return p->x > ROOM_W - (open ? 16 : 40);
-	case SIDE_TOP: return feet < (open ? 28 : 52);
-	default: return feet > ROOM_H - (open ? 28 : 30);
-	}
-}
-
-/* Is there an opening in front of Link, so that he could stand on the edge? */
-static bool lane_at(const Game *g, int side, float along)
-{
-	switch (side) {
-	case SIDE_LEFT: return player_free(g, 4, along);
-	case SIDE_RIGHT: return player_free(g, ROOM_W - 4, along);
-	case SIDE_TOP: return player_free(g, along, 4);
-	default: return player_free(g, along, ROOM_H - 4);
-	}
-}
-
-/* Check the whole short centering movement so a doorway does not pull Link
-   through a pot, a railing or the edge of the upper floor. */
-static bool door_walk_segment(const Game *g, float x, float y, float nx, float ny)
-{
-	const int steps = (int)ceilf(fmaxf(fabsf(nx - x), fabsf(ny - y)));
-	for (int i = 1; i <= steps; i++) {
-		const float f = (float)i / steps;
-		const float px = x + (nx - x) * f, py = y + (ny - y) * f;
-		if (!player_free(g, px, py) || link_terrain_at(g, px, py, link_tile_at(g, px, py)) == TILE_HOLE) return false;
-	}
-	return true;
-}
-
-/* Find a short walk to the centre line when a nearby corner blocks
-   the direct adjustment. Every link in the search uses normal collision. */
-static bool guide_to_door(Game *g, int side, float target)
-{
-	enum { R = 36, W = 2 * R + 1 };
-	static const int dx[] = {0, 1, 0, -1}, dy[] = {-1, 0, 1, 0};
-	const bool h = horizontal(side);
-	const float x = g->p.x, y = g->p.y;
-	const float base_x = h ? x : target, base_y = h ? target : y;
-	const int sx = R + (int)(x - base_x), sy = R + (int)(y - base_y);
-	/* start_scroll can build another room before returning. Do not retain
-	   a 16 KiB search frame on its call stack while doing so. */
-	static uint8_t seen[W * W];
-	static uint16_t queue[W * W];
-	memset(seen,0,sizeof seen);
-	if (!door_walk_segment(g, x, y, base_x + sx - R, base_y + sy - R)) return false;
-	int head = 0, tail = 0;
-	queue[tail++] = sy * W + sx;
-	seen[queue[0]] = 1;
-	while (head < tail) {
-		const int q = queue[head++], u = q % W, v = q / W;
-		const float px = base_x + u - R, py = base_y + v - R;
-		Player candidate = g->p;
-		candidate.x = px; candidate.y = py;
-		if ((h ? v : u) == R && past_edge(&candidate, side, false)) {
-			g->p.x = px; g->p.y = py;
-			return true;
-		}
-		for (int d = 0; d < 4; d++) {
-			const int a = u + dx[d], b = v + dy[d], k = b * W + a;
-			if (a < 0 || a >= W || b < 0 || b >= W || seen[k] ||
-			    !door_walk_segment(g, px, py, px + dx[d], py + dy[d])) continue;
-			seen[k] = 1;
-			queue[tail++] = k;
-		}
-	}
-	return false;
-}
-
-/* Link's position while the camera scrolls, in the new cell's coordinates: he keeps walking at the transition's pace. */
-static void scroll_link(Game *g)
-{
-	Player *p = &g->p;
-	const Transition *t = &g->trans;
-	const float ahead = t->dist - t->speed * (float)t->t;
-	p->x = t->sx - SDX[t->side] * ahead;
-	p->y = t->sy - SDY[t->side] * ahead;
-}
-
-/* Cam_InitTransitionRoom: through a door the camera moves 4 pixels a tick and Link walks at 1.25 (1.32 up); between the cells of
-   one room it moves 8 and he walks at 0.8 (1.4 up and down). The old cell stays on screen until the scroll is over. */
-static void begin_scroll(Game *g, int side, bool open)
-{
-	Player *p = &g->p;
-	Transition *t = &g->trans;
-	const float sx = p->x, sy = p->y;
-	const RoomCamera camera = camera_room(g);
-	t->camera_from_x = camera.x; t->camera_from_y = camera.y;
-	memcpy(t->old, g->tiles, sizeof t->old);
-	memcpy(t->old_edges, g->edges, sizeof t->old_edges);
-	memcpy(t->old_secret, g->secret_edge, sizeof t->old_secret);
-	t->old_relief = g->relief;
-	t->old_lower = p->lower_floor;
-	memcpy(t->old_torches, g->torch, sizeof t->old_torches);
-	for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++)
-		t->old_chest_lower[y][x] = game_chest_tile(g->tiles[y][x]) && prop_floor(g, x, y);
-	t->from = g->room;
-	change_cell(g, side);
-	t->shutter_pos = -1;
-	if (!g->outside && !open) {
-		const int incoming = (side + 2) % 4;
-		const DunSide *edge = &g->edges[incoming];
-		const float along = horizontal(side) ? sy - 2 : sx;
-		for (int k = 0; k < edge->n; k++) {
-			const int pos = edge->pos[k];
-			if ((edge->lower[k] != 0) == p->lower_floor && edge->status[k] == DOOR_SWITCH && fabsf(pos - along) < DUN_DOOR_HALF &&
-			    replace_door_tiles(g, incoming, pos, p->lower_floor, 9, 0)) {
-				t->shutter_pos = pos;
-				break;
-			}
-		}
-	}
-	game_sword_cancel(p);
-	p->dir = SIDE_DIR[side];
-	p->anim = 0;
-	const bool h = horizontal(side);
-	t->active = true;
-	t->side = side;
-	t->t = 0;
-	t->dur = (h ? 64 : 60) / (open ? 2 : 1);
-	t->dist = h ? (float)ROOM_W : (float)(g->outside ? OUTSIDE_VIEW_H : ROOM_H);
-	t->speed = open ? (h ? 0.8f : 1.4f) : side == SIDE_TOP ? 1.32f : 1.25f;
-	t->sx = sx;
-	t->sy = sy;
-	t->t = t->dur;
-	scroll_link(g);
-	const RoomCamera arrival = camera_room(g);
-	t->camera_to_x = arrival.x; t->camera_to_y = arrival.y;
-	t->t = 0;
-	scroll_link(g);
-}
-
-static void scroll_step(Game *g)
-{
-	Transition *t = &g->trans;
-	t->t++;
-	scroll_link(g);
-	g->p.anim++;
-	if (t->t < t->dur) return;
-	t->active = false;
-	g->auto_t = AUTO_FRAMES - (t->side == SIDE_TOP ? 1 : 0);
-	unstick(g);
-}
-
-static bool close_arrival_shutter(Game *g)
-{
-	if (g->trans.shutter_pos <= 0) return false;
-	replace_door_tiles(g, (g->trans.side + 2) % 4, g->trans.shutter_pos, g->p.lower_floor, 0, 9);
-	g->trans.shutter_pos = -1;
-	return true;
-}
-
-/* The four outside screens form one column. A seam is open where Link's box fits on both sides of it: in the strip of his width along the
-   edge of the screen he leaves and along the edge of the one he enters. */
-static bool outside_lane(const Game *g, int side)
-{
-	const int here = g->room, there = side == SIDE_TOP ? here - 1 : here + 1;
-	Player edge_player=g->p;
-	if(side==SIDE_BOTTOM)edge_player.y+=ROOM_H-OUTSIDE_VIEW_H;
-	if ((side != SIDE_TOP && side != SIDE_BOTTOM) || there < 0 || there >= OUTSIDE_CELLS || !past_edge(&edge_player, side, true)) return false;
-	const float l = g->p.x + WL, r = g->p.x + WR;
-	const Box strip_here = { .l = l, .t = side == SIDE_TOP ? 0 : OUTSIDE_VIEW_H - TILE, .r = r, .b = side == SIDE_TOP ? TILE : OUTSIDE_VIEW_H };
-	const Box strip_there = { .l = l, .t = side == SIDE_TOP ? OUTSIDE_VIEW_H - TILE : 0, .r = r, .b = side == SIDE_TOP ? OUTSIDE_VIEW_H : TILE };
-	return !outside_hit(g, here, &strip_here) && !outside_hit(g, there, &strip_there);
-}
-
-/* Starts the scroll when Link walks towards an opening and is far enough in. Stairs and closed doors stay with the plain edge check. */
-static bool start_scroll(Game *g, float vx, float vy)
-{
-	memory_probe_stack();
-	static const int ORDER[4] = { SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM };
-	Player *p = &g->p;
-	if ((g->level <= 0 && !g->outside) || (vx == 0 && vy == 0)) return false;
-	for (int i = 0; i < 4; i++) {
-		const int side = ORDER[i];
-		if (SDX[side] * vx + SDY[side] * vy <= 0) continue;
-		if (g->outside) {
-			if (!outside_lane(g, side)) continue;
-			begin_scroll(g, side, true);
-			return true;
-		}
-		const bool open = dungeon_same_room(&g->dun, g->cx, g->cy, side);
-		if(open){
-			/* A grid boundary inside one source room is not a doorway.
-			   Rebase coordinates without pausing input or moving Link. */
-			const float feet=p->y+LINK_ORIGIN_Y;
-			const bool crossing=side==SIDE_LEFT?p->x<8:side==SIDE_RIGHT?p->x>ROOM_W-8:
-			    side==SIDE_TOP?feet<8:feet>ROOM_H-8;
-			if(!crossing || !lane_at(g,side,horizontal(side)?p->y:p->x))continue;
-			const Player keep=*p;
-			const int carry_bomb=g->carry_bomb,carry_shot=g->carry_shot,carry_chicken=g->carry_chicken;
-			const Bomb held_bomb=carry_bomb?g->bombs[carry_bomb-1]:(Bomb){0};
-			const Shot held_shot=carry_shot?g->shots[carry_shot-1]:(Shot){0};
-			const Enemy held_chicken=carry_chicken?g->enemies[carry_chicken-1]:(Enemy){0};
-			const int cx=g->cx,cy=g->cy;
-			change_cell(g,side);
-			if(g->cx==cx && g->cy==cy)continue;
-			*p=keep;p->x-=SDX[side]*ROOM_W;p->y-=SDY[side]*ROOM_H;
-			if(carry_bomb){g->bombs[0]=held_bomb;g->bombs[0].x-=SDX[side]*ROOM_W;g->bombs[0].y-=SDY[side]*ROOM_H;g->carry_bomb=1;}
-			if(carry_shot){g->shots[0]=held_shot;g->shots[0].x-=SDX[side]*ROOM_W;g->shots[0].y-=SDY[side]*ROOM_H;g->carry_shot=1;}
-			if(carry_chicken)for(int j=0;j<MAX_ENEMIES;j++)if(!g->enemies[j].alive){
-				g->enemies[j]=held_chicken;g->enemies[j].x-=SDX[side]*ROOM_W;g->enemies[j].y-=SDY[side]*ROOM_H;g->carry_chicken=j+1;break;
-			}
-			g->auto_t=0;g->trans.active=false;
-			return true;
-		}
-		bool at_threshold = past_edge(p, side, open);
-		if (!at_threshold) {
-			if (open) continue;
-			Player ahead = *p;
-			ahead.x += 24 * SDX[side]; ahead.y += 24 * SDY[side];
-			if (!past_edge(&ahead, side, false)) continue;
-		}
-		float *lateral = horizontal(side) ? &p->y : &p->x;
-		float along = *lateral;
-		if (!open) {
-			const DunSide *edge = &g->edges[side];
-			/* Link's box is as wide as the opening. Aim assistance needs
-			   to start while the box still overlaps the visible jamb. */
-			/* The visible frame is 32px wide. Include Link's half-width,
-			   including drift on a moving floor before reaching the jamb. */
-			float nearest = DUN_DOOR_HALF + 16.0f;
-			for (int k = 0; k < edge->n; k++) {
-				if ((edge->lower[k] != 0) != p->lower_floor || tile_solid(edge->tile[k])) continue;
-				const float target = edge->pos[k] + (horizontal(side) ? -(WT + WB) / 2 : 0);
-				const float delta = fabsf(target - *lateral);
-				if (delta <= nearest && lane_at(g, side, target)) {
-					nearest = delta; along = target;
-				}
-			}
-		}
-		if (along != *lateral &&
-		    !door_walk_segment(g, p->x, p->y, horizontal(side) ? p->x : along, horizontal(side) ? along : p->y)) {
-			if (!guide_to_door(g, side, along)) continue;
-			at_threshold = true;
-		}
-		if (!at_threshold) { *lateral = along; continue; }
-		if (!open && tile_solid(door_tile_at(g, side, horizontal(side) ? along - 2 : along, p->lower_floor))) continue;
-		if (!lane_at(g, side, along)) continue;
-		int nx, ny;
-		int cross = dungeon_cross_floor(&g->dun, g->cx, g->cy, side, (int)floorf(horizontal(side) ? along - 2 : along), p->lower_floor, &nx, &ny);
-		if (cross == DUN_BLOCKED) continue;
-		*lateral = along;
-		if (cross == DUN_EXIT) {
-			/* Descend when Link reaches the steps within the framed passage. */
-			const float feet = p->y + LINK_ORIGIN_Y;
-			if (!p->carry && ((side == SIDE_TOP && feet < 24) ||
-			                  (side == SIDE_BOTTOM && feet > ROOM_H - 20))) {
-				change_cell(g, side);
-				return true;
-			}
-			continue;
-		}
-		begin_scroll(g, side, open);
-		return true;
-	}
-	return false;
-}
-
-/* Moves Link, then slides him around a corner the way the original's move assist does: when a wall blocks only one
-   side of his leading edge, he is pushed one pixel towards the free side. Returns true if he moved. */
-static bool move_player(Game *g, Player *p, float dx, float dy)
-{
-	float ox = p->x, oy = p->y;
-	if (dx != 0 && player_free(g, p->x + dx, p->y)) p->x += dx;
-	if (dy != 0 && player_free(g, p->x, p->y + dy)) p->y += dy;
-	/* A 16-pixel gap can require an exact centre. Fixed quarter-pixel
-	   nudges skip that position when Link arrives at a fractional offset. */
-	if (!g->outside && p->x == ox && p->y == oy && ((dx != 0) != (dy != 0))) {
-		const float across = dx ? oy : ox;
-		for (int d = 0; d <= 4; d++) for (int sign = -1; sign <= 1; sign += 2) {
-			const float target = roundf(across) + sign * d;
-			if (target == across || fabsf(target - across) > 4) continue;
-			const float x = dx ? ox : target, y = dx ? target : oy;
-			if (!door_walk_segment(g, ox, oy, x, y) ||
-			    !door_walk_segment(g, x, y, x + dx, y + dy)) continue;
-			p->x = x + dx; p->y = y + dy;
-			return true;
-		}
-	}
-	if (dx != 0 && dy == 0 && p->x == ox) {
-		float ex = p->x + dx + (dx > 0 ? WR - 0.01f : WL);
-		bool top = game_wall(g, ex, p->y + WT), bot = game_wall(g, ex, p->y + WB - 0.01f);
-		if (top != bot && !game_wall(g, ex, p->y + (WT + WB) / 2)) {
-			float sign = top ? 1 : -1;
-			for (float n = 0.25f; n <= 1; n += 0.25f) {
-				if (!player_free(g, p->x, p->y + sign * n)) break;
-				if (player_free(g, p->x + dx, p->y + sign * n) || n == 1) { p->y += sign * n; break; }
-			}
-		}
-	} else if (dy != 0 && dx == 0 && p->y == oy) {
-		float ey = p->y + dy + (dy > 0 ? WB - 0.01f : WT);
-		bool l = game_wall(g, p->x + WL, ey), r = game_wall(g, p->x + WR - 0.01f, ey);
-		if (l != r && !game_wall(g, p->x + (WL + WR) / 2, ey)) {
-			float sign = l ? 1 : -1;
-			for (float n = 0.25f; n <= 1; n += 0.25f) {
-				if (!player_free(g, p->x + sign * n, p->y)) break;
-				if (player_free(g, p->x + sign * n, p->y + dy) || n == 1) { p->x += sign * n; break; }
-			}
-		}
-	}
-	return p->x != ox || p->y != oy;
-}
-
-bool game_move_link(Game *g, float dx, float dy) { return move_player(g, &g->p, dx, dy); }
+#include "link_motion.inc"
 
 /* oPushBlock: a single 16px move; reveal treasure only at the end. */
 static void push_switch_step(Game *g)
@@ -5083,7 +4312,7 @@ static void push_switch_start(Game *g, int dir)
 	const float y = p->y + (WT + WB) * 0.5f + DY[dir] * 11;
 	if (!push_block_at(g, x, y) || !push_destination(g, b, dir)) return;
 	const Mask block = { 0, 0, 15, 15, 0, 0, 0, NULL };
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		const Enemy *e = &g->enemies[i];
 		if (e->alive && e->lower == g->p.lower_floor && mask_overlap(&block, b->x + DX[dir] * TILE, b->y + DY[dir] * TILE, enemy_mask(e), e->x, e->y)) return;
 	}
@@ -5094,7 +4323,7 @@ static void push_switch_start(Game *g, int dir)
 static bool interior_stair_step(Game *g, const Input *in)
 {
 	Player *p = &g->p;
-	if (g->outside || g->level < 1 || g->auto_t || !g->relief.nstairs) return false;
+	if (g->outside || g->level < 1 || g->auto_t || (!g->stair_dir && !g->relief.nstairs)) return false;
 	if (!g->stair_dir) {
 		if (p->state != PS_FREE || p->bounce || p->shock || p->sword_mode != SM_NONE || p->swing || g->hook.mode != HOOK_IDLE) return false;
 		for (int i = 0; i < g->relief.nstairs; i++) {
@@ -5110,7 +4339,8 @@ static bool interior_stair_step(Game *g, const Input *in)
 			const bool backward = (in->down & negative) && !(in->down & positive);
 			if (!((forward && along < start + 4) || (backward && along >= end - 4))) continue;
 			const float goal = forward ? end : start - 1;
-			if (goal < 8 || goal >= (vertical ? ROOM_H : ROOM_W) - 8) continue;
+			float left,top,right,bottom;game_room_bounds(g,&left,&top,&right,&bottom);
+   if(goal<(vertical?top:left)+8 || goal>=(vertical?bottom:right)-8)continue;
 			bool clear = true;
 			for (float a = lateral; fabsf(a - centre) >= 0.5f && clear; a += a < centre ? 0.5f : -0.5f)
 				clear = player_free(g, vertical ? a : along, (vertical ? along : a) - LINK_ORIGIN_Y);
@@ -5170,7 +4400,10 @@ static void change_room(Game *g, int dx, int dy)
 		/* Internal boundaries are handled by the continuous rebase, even
 		   while Link's centre is still just outside the receiving cell. */
 		const int side=dy<0?SIDE_TOP:dy>0?SIDE_BOTTOM:dx<0?SIDE_LEFT:SIDE_RIGHT;
-		if(dungeon_same_room(&g->dun,g->cx,g->cy,side))return;
+		if(dungeon_same_room(&g->dun,g->cx,g->cy,side)){
+   if(g->p.x<0 || g->p.x>=ROOM_W || g->p.y<0 || g->p.y>=ROOM_H)room_rebase(g,side);
+   return;
+  }
 		change_cell(g, dy < 0 ? SIDE_TOP : dy > 0 ? SIDE_BOTTOM : dx < 0 ? SIDE_LEFT : SIDE_RIGHT);
 		return;
 	}
@@ -5222,9 +4455,8 @@ void game_soda_answer(Game *g, bool accept)
 	if (g->p.rupees < 15) { say(g, GOT_POOR, 90); return; }
 	const int flavor = game_irand(g, 0, SODA_FLAVORS - 1);
 	const int slot = soda_slot(g, &g->p, game_slot_cap(g), flavor, 1);
-	if (slot < 0) { refuse_full(g); return; }
+	if (slot < 0 || !game_inventory_add_stock(&g->p, game_slot_cap(g), 35, flavor, 1)) { refuse_full(g); return; }
 	g->p.rupees -= 15;
-	consumable_add(&g->p, slot, 35, flavor, 1);
 	g->got_index = flavor;
 	say(g, GOT_SODA, 150);
 	g->events |= EV_ITEM;
@@ -5281,7 +4513,7 @@ static int tough_index(int index, bool tough) { return index >= 13 || !tough ? i
 static void retune_enemies(Game *g, bool before, bool after)
 {
 	if (before == after) return;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (!e->alive) continue;
 		const int index = enemy_base_energy_index(e);
@@ -5343,12 +4575,11 @@ static bool give_ex(Game *g, int what, int amount)
 	if ((what == GOT_FOOD && p->food[amount] + held_consumable(g, 13, amount) >= MAX_FOOD) ||
 	    (what == GOT_POTION && p->potions + held_consumable(g, 36, 0) >= MAX_POTIONS) ||
 	    (what == GOT_ANTIDOTE && p->antidotes + held_consumable(g, 36, 3) >= MAX_POTIONS)) { refuse_full(g); return false; }
-	const int cell = cls < 0 ? -1 : consumable_slot(p, cls, variant);
-	if (cls >= 0 && !inventory_cell_fits(g, cell)) { refuse_full(g); return false; }
 	if ((what == GOT_PENDANT && (amount < 0 || amount >= PENDANT_TYPES || (p->pendants & (1u << amount)))) || !slot_free(g, what) || ((what == GOT_TUNIC || what == GOT_SWORD || what == GOT_SHIELD || what == GOT_GLOVE) && game_equipment_blocked(g, what)) || (what == GOT_BAG && p->bag >= MAX_INVENTORY_BAG_LEVEL) || (what == GOT_FOOD && p->food[amount] >= MAX_FOOD)) {
 		refuse_full(g);
 		return false;
 	}
+	if (cls >= 0 && !game_inventory_add_stock(p, game_slot_cap(g), cls, variant, 1)) { refuse_full(g); return false; }
 	switch (what) {
 	case GOT_RUPEES: add_rupees(g, CHEST_RUPEES); break;
 	case GOT_BOMBS: p->bombs = p->bombs >= bomb_room(g) ? p->bombs : clampi(p->bombs + 5, bomb_room(g)); g->events |= EV_ITEM; break;
@@ -5363,9 +4594,9 @@ static bool give_ex(Game *g, int what, int amount)
 	case GOT_ROD: p->items |= ITEM_ROD; p->rod_owned |= 1u << 2; p->rod_kind = 2; p->rod_charges[2] = 16; add_magic(g, MAX_MAGIC); g->events |= EV_ITEM; break;
 	case GOT_LAMP: p->items |= ITEM_LAMP; g->events |= EV_ITEM; break;
 	case GOT_ARROWS: p->quiver = add_stock(p->quiver, 10, arrow_room(g)); g->events |= EV_ITEM; break;
-	case GOT_POTION: p->potions = clampi(p->potions + 1, MAX_POTIONS); if (!game_potion_selected_count(p)) p->potion_kind = 0; g->events |= EV_ITEM; break;
-	case GOT_FOOD: p->food[amount]++; g->got_index = amount; g->events |= EV_ITEM; break;
-	case GOT_ANTIDOTE: p->antidotes = clampi(p->antidotes + 1, MAX_POTIONS); g->events |= EV_ITEM; break;
+	case GOT_POTION: if (!game_potion_selected_count(p)) p->potion_kind = 0; g->events |= EV_ITEM; break;
+	case GOT_FOOD: g->got_index = amount; g->events |= EV_ITEM; break;
+	case GOT_ANTIDOTE: g->events |= EV_ITEM; break;
 	case GOT_BAG: p->bag++; game_inventory_compact(g); g->events |= EV_ITEM; break;
 	case GOT_TUNIC: p->tunic++; g->events |= EV_ITEM; break;
 	case GOT_SWORD: p->sword++; g->events |= EV_ITEM; break;
@@ -5376,7 +4607,6 @@ static bool give_ex(Game *g, int what, int amount)
 	case GOT_CONTAINER: take_container(g); break;
 	}
 	if (cls >= 0) {
-		consumable_add(p, cell, cls, variant, 1);
 		inventory_refresh_use(p, what == GOT_FOOD ? USE_FOOD : what == GOT_ANTIDOTE ? USE_ANTIDOTE : USE_POTION);
 	}
 	reward_store(p, tool_cell, what);
@@ -6112,1661 +5342,9 @@ void game_shop_answer(Game *g, bool accept)
 	else game_curse_task(g, CT_BUY, -1, 1);
 }
 
-static bool shop_action(Game *g, bool chests_only)
-{
-	ShopItem it[SHOP_ITEMS];
-	if (!game_shop(g, it)) return false;
-	Player *p = &g->p;
-	if (p->dir != DIR_UP) return false;
-	const float x = p->x, y = p->y - 10;
-	int best = -1;
-	float distance = 32 * 32;
-	for (int i = 0; i < SHOP_ITEMS; i++) {
-		if (it[i].sold || it[i].lower != p->lower_floor) continue;
-		const float dx = x - it[i].x, dy = y - it[i].y;
-		const float d = dx * dx + dy * dy;
-		if (d < distance && fabsf(dx) <= 12 && p->y >= it[i].y && p->y <= it[i].y + 40) {
-			best = i; distance = d;
-		}
-	}
-	if (best < 0 || (chests_only && it[best].item.cls != 45)) return false;
-	if (shop_check(g, it[best])) g->shop_pending = best + 1;
-	return true;
-}
+#include "game_interactions.inc"
 
-static bool fixed_chest_action(Game *g)
-{
-	if (g->outside || !g->nfixed_chests || g->p.dir != DIR_UP) return false;
-	const int cell = g->cy * DUN_GRID + g->cx;
-	const float x = g->p.x, y = g->p.y - 14;
-	for (int i = 0; i < g->nfixed_chests; i++) {
-		const FixedChest *s = &g->fixed_chests[i];
-		const RtRect *q = &s->rect;
-		if (s->lower != g->p.lower_floor || x < q->x || x >= q->x + q->w || y < q->y || y >= q->y + q->h) continue;
-		if (g->fixed_chest_open[cell] & (1u << i)) return true;
-		const uint32_t salt = 481u + (unsigned)i;
-		const bool random = q->kind == RT_CHEST_FIXED_RANDOM || q->kind == RT_CHEST_FIXED_LARGE;
-		const bool cursed = q->kind == RT_CHEST_FIXED_RANDOM && chest_cursed(g, salt);
-		const uint32_t roll = cell_hash(g, salt);
-		Reward r = {0};
-		if (!cursed) {
-			if (random) r = chest_reward(g, q->kind == RT_CHEST_FIXED_LARGE, salt);
-			else if (q->kind == RT_CHEST_FIXED_RUPEES) r = reward_make(g, 40, REWARD_CHEST, roll, NULL);
-			else if (q->kind == RT_CHEST_FIXED_GEM) r = reward_make(g, 14, REWARD_CHEST, roll, NULL);
-			else r = reward_make(g, 5, REWARD_CHEST, roll, NULL);
-		}
-		if (chest_can_start(g, r, cursed)) {
-			g->fixed_chest_open[cell] |= (uint8_t)(1u << i);
-			const bool large = q->kind == RT_CHEST_FIXED_LARGE;
-			chest_start(g, r, salt, cursed, false, q->x + q->w / 2.0f,
-			    large ? q->y + 6 : q->y + q->h / 2.0f + 2);
-		}
-		return true;
-	}
-	return false;
-}
-
-/* Zora trades the two selected identified gems. Until an original prize's item class is
-   implemented, leave both gems untouched; legacy untyped gems are never guessed. */
-static void zora_exchange(Game *g, int first, int second)
-{
-	Player *p = &g->p; int counts[GEM_TYPES];
-	if (first < 0 || first >= GEM_TYPES || second < 0 || second >= GEM_TYPES) return;
-	memcpy(counts, p->gems, sizeof counts);
-	if (counts[first] <= 0 || --counts[first] < 0 || counts[second] <= 0) return;
-	counts[second]--;
-	const int hi = first > second ? first : second, lo = first > second ? second : first;
-	GemReward reward; if (!gem_reward(hi, lo, &reward)) return;
-	if (reward.item_class == 35) reward.item_index = game_irand(g, 0, SODA_FLAVORS - 1);
-	if (reward.item_class == 13) reward.item_index = game_food_pick(reward.item_index, game_rnd(g));
-	bool fallback = false, supported = true;
-	switch (reward.item_class) {
-	case 0: fallback = (p->items & ITEM_ARROW_QUIVER) != 0; break;
-	case 2: fallback = p->bag >= MAX_INVENTORY_BAG_LEVEL || (g->challenges & CH_TINY_INVENTORY); break;
-	case 4: fallback = (p->items & ITEM_BOMB_BAG) != 0; break;
-	case 15: fallback = (p->items & ITEM_GEM_BAG) != 0; break;
-	case 7: fallback = (p->items & ITEM_BOW) != 0; break;
-	case 9: fallback = (p->items & ITEM_CAPE) != 0; break;
-	case 39: fallback = (rod_mask(p) & (1u << reward.item_index)) != 0; break;
-	case 38: fallback = (p->rings & (1u << reward.item_index)) != 0; break;
-	case 24: fallback = (p->items & ITEM_LAMP) != 0 || game_no_lights(g); break;
-	case 33: if (reward.item_index < 0 || reward.item_index >= 3) supported = false; break;
-	case 34: fallback = (p->pendants & (1u << reward.item_index)) || (reward.item_index == PEND_DIRECTION && ((g->challenges & CH_NO_MAP) || g->opt[GO_NO_MAP])); break;
-	case 44: fallback = g->swordless || p->sword >= MAX_SWORD; break;
-	case 41: fallback = p->shield >= MAX_SHIELD; break;
-	case 46: fallback = p->tunic >= MAX_TUNIC; break;
-	case 16: fallback = p->glove >= MAX_GLOVE; break;
-	case 18: fallback = p->maxhp >= game_max_hp(g); break;
-	case 1: case 5: case 13: case 27: case 35: break;
-	case 36: if (reward.item_index < 0 || reward.item_index > 4) supported = false; break;
-	default: supported = false; break;
-	}
-	if (!supported && !fallback) { dialogue_open(&g->dlg, "That gem prize is not available yet.\\Your gems are safe."); return; }
-	/* Do not consume gems when the whole ammunition prize would not fit. */
-	if (!fallback && ((reward.item_class == 1 && reward.amount > arrow_room(g) - p->quiver) ||
-	    (reward.item_class == 5 && reward.amount > bomb_room(g) - p->bombs) ||
-	    (reward.item_class == 27 && (p->magic >= MAX_MAGIC || game_cursed(g, CE_MAGIC))))) { refuse_full(g); return; }
-	if (!fallback && reward.item_class == 33 && (p->orbs[reward.item_index] + held_consumable(g, 33, reward.item_index) + reward.amount > MAX_LOOT)) { refuse_full(g); return; }
-	if (!fallback && reward.item_class == 13 && (reward.item_index < 0 || reward.item_index >= FOOD_COUNT ||
-	    p->food[reward.item_index] + held_consumable(g, 13, reward.item_index) + reward.amount > MAX_FOOD)) { refuse_full(g); return; }
-	if (!fallback && reward.item_class == 36) {
-		const int n = reward.item_index == 0 ? p->potions : reward.item_index == 3 ? p->antidotes : p->potion_extra[reward.item_index == 4 ? 2 : reward.item_index - 1];
-		if (n + held_consumable(g, 36, reward.item_index) >= MAX_POTIONS) { refuse_full(g); return; }
-	}
-	/* A pair may free the very cell its reward needs; check before committing. */
-	Player paid = *p;
-	memcpy(paid.gems, counts, sizeof counts);
-	inventory_update_gem_counts(&paid);
-	const int cap = game_slot_cap(g);
-	int consumable = -1;
-	if (!fallback && (reward.item_class == 13 || reward.item_class == 36)) {
-		consumable = consumable_slot(&paid, reward.item_class, reward.item_index);
-		if (!inventory_cell_fits_in(&paid, cap, consumable)) { refuse_full(g); return; }
-	}
-	int soda = -1;
-	if (!fallback && reward.item_class == 35) {
-		soda = soda_slot(g, &paid, cap, reward.item_index, reward.amount);
-		if (soda < 0) { refuse_full(g); return; }
-	}
-	int item_cell = -1;
-	if (!fallback && (reward.item_class == 7 || reward.item_class == 9 || reward.item_class == 33 || reward.item_class == 38 || reward.item_class == 39)) {
-		const int type = reward.item_class == 7 ? 2 : reward.item_class == 33 ? 3 : reward.item_class == 39 ? 4 : 1;
-		item_cell = inventory_find_slot(paid.inventory, paid.bag, paid.extra_start_slots, false, reward.item_class, reward.item_index, type);
-		if (!inventory_cell_fits_in(&paid, cap, item_cell)) { refuse_full(g); return; }
-	}
-	memcpy(p->gems, counts, sizeof counts);
-	memcpy(p->inventory, paid.inventory, sizeof p->inventory);
-	if (fallback) {
-		const int min = (hi + 1) * (lo + 1) > 25 ? (hi + 1) * (lo + 1) : 25;
-		const int amount = (game_irand(g, min, min * 3) + 2) / 5 * 5;
-		add_rupees(g, amount); g->got = GOT_RUPEES;
-		reward = (GemReward){40, 0, amount};
-	} else switch (reward.item_class) {
-	case 0: p->items |= ITEM_ARROW_QUIVER; g->got = GOT_ARROW_QUIVER; break;
-	case 2: p->bag++; game_inventory_compact(g); g->got = GOT_BAG; break;
-	case 4: p->items |= ITEM_BOMB_BAG; g->got = GOT_BOMB_BAG; break;
-	case 15: give_treasure_bag(p); g->got = GOT_GEM_BAG; break;
-	case 35: consumable_add(p, soda, 35, reward.item_index, reward.amount); g->got_index = reward.item_index; g->got = GOT_SODA; break;
-	case 7: p->items |= ITEM_BOW; g->got = GOT_BOW; break;
-	case 9: p->items |= ITEM_CAPE; g->got = GOT_CAPE; break;
-	case 39: p->rod_owned |= 1u << reward.item_index; p->rod_kind = reward.item_index; p->rod_charges[reward.item_index] = reward.amount; g->got = GOT_ROD_VARIANT; break;
-	case 38: p->rings |= 1u << reward.item_index; p->ring_kind = reward.item_index; g->got = GOT_RING; break;
-	case 24: p->items |= ITEM_LAMP; g->got = GOT_LAMP; break;
-	case 33: p->orbs[reward.item_index] += reward.amount; p->orb_kind = reward.item_index; g->got = GOT_ORB; break;
-	case 34: p->pendants |= 1u << reward.item_index; g->got_index = reward.item_index; g->got = GOT_PENDANT; break;
-	case 44: p->sword++; g->got = GOT_SWORD; break;
-	case 41: p->shield++; g->got = GOT_SHIELD; break;
-	case 46: p->tunic++; g->got = GOT_TUNIC; break;
-	case 16: p->glove++; g->got = GOT_GLOVE; break;
-	case 18: take_container(g); g->got = GOT_CONTAINER; break;
-	case 1: p->quiver = add_stock(p->quiver, reward.amount, arrow_room(g)); g->got = GOT_ARROWS; break;
-	case 5: p->bombs = add_stock(p->bombs, reward.amount, bomb_room(g)); g->got = GOT_BOMBS; break;
-	case 13: p->food[reward.item_index] += reward.amount; g->got_index = reward.item_index; g->got = GOT_FOOD; break;
-	case 27: add_magic(g, reward.amount * 32); g->got = GOT_MAGIC; break;
-	case 36:
-		if (reward.item_index == 3) { p->antidotes++; g->got = GOT_ANTIDOTE; }
-		else { int kind = reward.item_index == 4 ? 3 : reward.item_index; if (!kind) p->potions++; else p->potion_extra[kind - 1]++; p->potion_kind = kind; g->got = GOT_POTION; }
-		break;
-	}
-	if (consumable >= 0) {
-		consumable_add(p, consumable, reward.item_class, reward.item_index, reward.item_class == 13 ? reward.amount : 1);
-		inventory_refresh_use(p, reward.item_class == 13 ? USE_FOOD : reward.item_index == 3 ? USE_ANTIDOTE : USE_POTION);
-	}
-	if (item_cell >= 0) {
-		InventorySlot *s = &p->inventory[item_cell];
-		if (reward.item_class == 33) consumable_add(p, item_cell, 33, reward.item_index, reward.amount);
-		else *s = (InventorySlot){ reward.item_class, reward.item_index, reward.item_class == 39 ? reward.amount : 0, 1 };
-		if (reward.item_class == 33 || reward.item_class == 38 || reward.item_class == 39)
-			inventory_refresh_use(p, reward.item_class == 33 ? USE_ORB : reward.item_class == 38 ? USE_RING : USE_ROD);
-	}
-	g->got_timer = 150; g->events |= EV_ITEM;
-	g->zora_reward = (Reward){ reward.item_class, reward.item_index, reward.amount };
-	if (p->items & ITEM_GEM_BAG) game_inventory_sync_gems(p);
-}
-
-static void zora_pay(Game *g)
-{
-	g->zora_reward = (Reward){0};
-	g->zora_tick = 150;
-	int total = 0;
-	for (int i = 0; i < GEM_TYPES; i++) total += g->p.gems[i];
-	if (total < 2) {
-		dialogue_open(&g->dlg, g->p.loot[LOOT_GEM] ? "Bring two identified gems.\\Old gems have no recorded color." : "Bring me two gems."); return;
-	}
-	g->gem_trade_active = true; g->gem_trade_first = -1; g->gem_trade_cursor = 0;
-	while (g->gem_trade_cursor < GEM_TYPES - 1 && g->p.gems[g->gem_trade_cursor] == 0) g->gem_trade_cursor++;
-}
-
-static void zora_input(Game *g, const Input *in)
-{
-	if (in->pressed & (IN_SWORD | IN_PAUSE)) { g->gem_trade_active = false; return; }
-	const int delta = (in->pressed & IN_RIGHT) ? 1 : (in->pressed & IN_LEFT) ? -1 :
-	    (in->pressed & IN_DOWN) ? 3 : (in->pressed & IN_UP) ? -3 : 0;
-	if (delta) g->gem_trade_cursor = (g->gem_trade_cursor + GEM_TYPES + delta) % GEM_TYPES;
-	if (!(in->pressed & IN_ACTION)) return;
-	const int selected = g->gem_trade_cursor, available = g->p.gems[selected] - (g->gem_trade_first == selected ? 1 : 0);
-	if (available <= 0) { g->events |= EV_ERROR; return; }
-	if (g->gem_trade_first < 0) {
-		g->gem_trade_first = selected;
-		if (available < 2)
-			for (int i = 1; i < GEM_TYPES; i++) {
-				const int next = (selected + i) % GEM_TYPES;
-				if (g->p.gems[next]) { g->gem_trade_cursor = next; break; }
-			}
-		return;
-	}
-	const int first = g->gem_trade_first; g->gem_trade_active = false;
-	g->zora_tick = 150;
-	zora_exchange(g, first, selected);
-}
-
-bool game_zora_reachable(const Game *g)
-{
-	const Player *p = &g->p;
-	if (g->outside || g->tent || game_room_kind(g) != ROOM_SECRET_ZORA) return false;
-	const float x = p->x + DX[p->dir] * 18, y = p->y + DY[p->dir] * 18;
-	return x >= 6 * TILE && x < 10 * TILE && y >= 4 * TILE && y < 6 * TILE &&
-	    p->lower_floor == prop_floor(g, (int)x / TILE, (int)y / TILE);
-}
-
-/* A bush the sword or a blast cuts: the marked ones hold bombs, which are the way into the castle; the others drop what a pot does. */
-static void cut_bush(Game *g, int i)
-{
-	const OutsideBush *b = &OUTSIDE_BUSHES[i];
-	g->bush_alive[i] = false;
-	g->events |= EV_BREAK;
-	if (b->bombs > 0) game_spawn_pickup(g, b->x + 8, b->y + 8, PICK_BOMBS, combat_bomb_amount(0, game_rnd(g)));
-	else game_drop_pot(g, b->x + 8, b->y + 8);
-}
-
-static bool cut_bush_ahead(Game *g)
-{
-	static const float SPREAD[3] = { 0, -6, 6 };
-	const Player *p = &g->p;
-	for (int k = 0; k < 3; k++) {
-		const float x = p->x + DX[p->dir] * 14 + (DX[p->dir] ? 0 : SPREAD[k]);
-		const float y = p->y - 2 + DY[p->dir] * 14 + (DY[p->dir] ? 0 : SPREAD[k]);
-		for (int i = 0; i < OUTSIDE_BUSH_TOTAL; i++) {
-			const OutsideBush *b = &OUTSIDE_BUSHES[i];
-			if (!g->bush_alive[i] || b->cell != g->room || x < b->x || x >= b->x + 16 || y < b->y || y >= b->y + 16) continue;
-			cut_bush(g, i);
-			return true;
-		}
-	}
-	return false;
-}
-
-/* Whatever a player's projectile passes over: an arrow, the boomerang or the hookshot cut the bush and fly on (CheckProjectileCollision). */
-static void cut_bushes_in(Game *g, float x0, float y0, float x1, float y1)
-{
-	if (!g->outside) return;
-	for (int i = 0; i < OUTSIDE_BUSH_TOTAL; i++) {
-		const OutsideBush *b = &OUTSIDE_BUSHES[i];
-		if (g->bush_alive[i] && b->cell == g->room && x1 > b->x && x0 < b->x + 16 && y1 > b->y && y0 < b->y + 16) cut_bush(g, i);
-	}
-}
-
-static float rect_dist(float x, float y, float l, float t, float r, float b)
-{
-	return dist(x, y, x < l ? l : x > r ? r : x, y < t ? t : y > b ? b : y);
-}
-
-/* A blast cuts the bushes within BlastRadius_PickupObjs (32) and bursts the castle gate if its 16-pixel circle (BlastRadius_Doors) reaches it. */
-static void outside_blast(Game *g, float x, float y)
-{
-	for (int i = 0; i < OUTSIDE_BUSH_TOTAL; i++) {
-		const OutsideBush *b = &OUTSIDE_BUSHES[i];
-		if (g->bush_alive[i] && b->cell == g->room && rect_dist(x, y, b->x, b->y, b->x + 16, b->y + 16) < 32) cut_bush(g, i);
-	}
-	if (!g->door_open && g->room == OUTSIDE_DOOR[0] &&
-	    rect_dist(x, y, OUTSIDE_DOOR[1], OUTSIDE_DOOR[2], OUTSIDE_DOOR[1] + OUTSIDE_DOOR[3], OUTSIDE_DOOR[2] + OUTSIDE_DOOR[4]) < 16) {
-		g->door_open = true;
-		g->door_time = 0;
-		g->events |= EV_SECRET;
-	}
-}
-
-static bool frog_talk(Game *g);
-static void break_pot_floor(Game *g, int tx, int ty, bool lower);
-static void break_pot(Game *g, int tx, int ty);
-
-static bool prop_floor(const Game *g, int tx, int ty)
-{
-	if (altar_slot(g, tx, ty) >= 0) return g->relief.altar_lower;
-	if (tx == g->key_x && ty == g->key_y) return g->key_lower;
-	const int tile = g->tiles[ty][tx];
-	if (tile >= TILE_KINSTONE && tile <= TILE_KINSTONE_CHEST_1) return g->kinstone_lower;
-	if (tile == TILE_CHEST_OPEN) {
-		for (int i = 0; i < g->nkinstone_sites; i++)
-			if (ty == g->kinstone_sites[i].y + 1 && (tx == g->kinstone_sites[i].x || tx == g->kinstone_sites[i].x - 1))
-				return g->kinstone_lower;
-		if (!g->nkinstone_sites && g->kinstone_x >= 0 && ty == g->kinstone_y + 1 &&
-		    (tx == g->kinstone_x || tx == g->kinstone_x - 1)) return g->kinstone_lower;
-	}
-	if (tx == g->key_pot_x && ty == g->key_pot_y) return g->key_lower;
-	return game_floor_at(g, tx * TILE + 8, ty * TILE + 8);
-}
-
-/* A lifts pots and opens a chest from its south side. */
-/* Remove a pot, exposing its switch when it hides one. */
-static int altar_pot_drop(const Game *g, int slot)
-{
-	const int group = g->relief.altar_row[slot] == 'P';
-	return combat_pick_drop(false, true, true, false, false, false, false, cell_hash(g, 150u + (uint32_t)group));
-}
-
-static bool remove_pot(Game *g, int x, int y, bool lift)
-{
-	const bool has_switch = x == g->switch_x && y == g->switch_y;
-	g->tiles[y][x] = has_switch ? TILE_SWITCH : 0;
-	const bool key = !g->outside && g->level > 0 && x == g->key_pot_x && y == g->key_pot_y;
-	if (key) {
-		g->key_pot_x = g->key_pot_y = -1;
-		release_objective_key(g, x * TILE + 8, y * TILE + 8);
-	}
-	const int slot = altar_slot(g, x, y);
-	if (slot >= 0) {
-		const int drop = altar_pot_drop(g, slot);
-		g->altar_looted[g->cy * DUN_GRID + g->cx] |= (uint8_t)(1u << slot);
-		if (lift) g->p.carry_pot_drop = drop;
-		else game_drop_item_floor(g, x * TILE + 8, y * TILE + 8, drop, 0, g->relief.altar_lower);
-	}
-	return has_switch || key || slot >= 0;
-}
-
-static void crystal_toggle(Game *g)
-{
-	if (g->crystal_cooldown) return;
-	/* Do not raise a block on Link. */
-	for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++)
-		if ((g->tiles[y][x] == TILE_RED_DOWN || g->tiles[y][x] == TILE_BLUE_DOWN) &&
-		    mask_overlap_rect(&MASK_LINK_WALL, g->p.x, g->p.y + LINK_ORIGIN_Y, x * TILE, y * TILE, (x + 1) * TILE, (y + 1) * TILE)) return;
-	for (int y = 0; y < ROWS; y++) for (int x = 0; x < COLS; x++) {
-		uint8_t *t = &g->tiles[y][x];
-		if (*t == TILE_RED_UP || *t == TILE_BLUE_UP) (*t)++;
-		else if (*t == TILE_RED_DOWN || *t == TILE_BLUE_DOWN) (*t)--;
-	}
-	g->crystal_blue = !g->crystal_blue; g->crystal_cooldown = 25; g->events |= EV_ITEM;
-}
-
-static void moon_pearl_step(Game *g)
-{
-	if (!(g->p.items & ITEM_MOON_PEARL) || g->outside || g->crystal_cooldown) return;
-	const Player *p = &g->p;
-	if (g->pearl_gate) {
-		const int i = g->pearl_gate - 1;
-		if (dist(p->x, p->y, (i % COLS) * TILE + 8, (i / COLS) * TILE + 8) <= 44) return;
-		g->pearl_gate = 0;
-	}
-	for (int y = 1; y < ROWS - 1; y++) for (int x = 1; x < COLS - 1; x++) {
-		if ((g->tiles[y][x] != TILE_RED_UP && g->tiles[y][x] != TILE_BLUE_UP) ||
-		    game_floor_at(g, x * TILE + 8, y * TILE + 8) != p->lower_floor) continue;
-		const float dx = p->x - fminf(fmaxf(p->x, x * TILE), (x + 1) * TILE);
-		const float dy = p->y - fminf(fmaxf(p->y, y * TILE), (y + 1) * TILE);
-		if (dx * dx + dy * dy <= 32 * 32) {
-			const bool color = g->crystal_blue;
-			crystal_toggle(g);
-			if (g->crystal_blue != color) g->pearl_gate = y * COLS + x + 1;
-			return;
-		}
-	}
-}
-
-static int kinstone_match(const Game *g)
-{
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		const InventorySlot *s = &g->p.inventory[i];
-		if (s->enabled && s->item_class == 23 && s->item_index == g->kinstone_color && s->amount > 0) return i;
-	}
-	return -1;
-}
-
-void game_kinstone_answer(Game *g, bool accept)
-{
-	if (!g->kinstone_offer) return;
-	g->kinstone_offer = false;
-	const int x = g->kinstone_x, y = g->kinstone_y;
-	if (!accept || x < 0 || x >= COLS || y < 0 || y >= ROWS ||
-	    g->tiles[y][x] != TILE_KINSTONE + g->kinstone_color) return;
-	if (kinstone_state(g) & LOOTED_KINSTONE_FUSED) return;
-	int cell = kinstone_match(g);
-	if (cell < 0 || !consumable_remove_at(g, cell, 23, g->kinstone_color)) return;
-	mark_kinstone(g, LOOTED_KINSTONE_FUSED);
-	g->kinstone_timer = KINSTONE_FUSE_TICKS;
-}
-
-static bool recover_inventory_pickup(Game *g, int payload);
-
-static Reward kinstone_reward(Game *g, int side)
-{
-	const unsigned salt = 113u + (unsigned)side + (unsigned)(g->kinstone_active + 1) * 29u;
-	uint32_t rng = cell_hash(g, salt) | 1u;
-	const RewardPresence present = reward_presence(g);
-	Reward r = reward_roll(g, REWARD_KIN_GREEN + g->kinstone_color, &rng, &present, NULL);
-	if (!r.amount) r = g->opt[GO_NO_FOOD] ? (Reward){40,0,5} : reward_make(g, 13, REWARD_CHEST, xs(&rng), NULL);
-	return r;
-}
-
-static void use_tile(Game *g, bool sword)
-{
-	if (sword && g->outside && cut_bush_ahead(g)) return;
-	int tx = (int)floorf((g->p.x + DX[g->p.dir] * 14) / TILE), ty = (int)floorf((g->p.y + DY[g->p.dir] * 14) / TILE);
-	if (!sword && fixed_chest_action(g)) return;
-	if (!sword && g->outside && frog_talk(g)) return;
-	if (!sword && game_zora_reachable(g)) { zora_pay(g); return; }
-	if (tx < 1 || ty < 1 || tx >= COLS - 1 || ty >= ROWS - 1) return;
-	uint8_t *t = &g->tiles[ty][tx];
-	const int row_slot = altar_slot(g, tx, ty);
-	if (row_slot >= 0 && g->p.lower_floor != g->relief.altar_lower) return;
-	if (g->nkinstone_sites > 0 && (*t >= TILE_KINSTONE && *t <= TILE_KINSTONE_CHEST_1)) {
-		if (g->p.lower_floor != g->kinstone_lower) return;
-		int i = 0;
-		for (; i < g->nkinstone_sites; i++) {
-			const bool chest = *t >= TILE_KINSTONE_CHEST_0;
-			const int x = g->kinstone_sites[i].x - (*t == TILE_KINSTONE_CHEST_0);
-			const int y = g->kinstone_sites[i].y + chest;
-			if (tx == x && ty == y) break;
-		}
-		if (i == g->nkinstone_sites) return;
-		select_kinstone_site(g, i);
-	}
-	if (*t >= TILE_KINSTONE && *t < TILE_KINSTONE + KINSTONE_TYPES) {
-		if(g->p.lower_floor!=g->kinstone_lower)return;
-		if (!sword && tx == g->kinstone_x && ty == g->kinstone_y) {
-			if (kinstone_match(g) >= 0) g->kinstone_offer = true;
-			else dialogue_open(&g->dlg, "No matching kinstones found.");
-		}
-		return;
-	}
-	if (*t == TILE_KINSTONE_CHEST_0 || *t == TILE_KINSTONE_CHEST_1) {
-		if (sword || g->p.dir != DIR_UP || g->p.lower_floor != g->kinstone_lower) return;
-		const int side = *t - TILE_KINSTONE_CHEST_0;
-		const Reward r = kinstone_reward(g, side);
-		if (!chest_can_start(g, r, false)) return;
-		mark_kinstone(g, side ? LOOTED_KINSTONE_RIGHT : LOOTED_KINSTONE_LEFT);
-		*t = TILE_CHEST_OPEN;
-		chest_start(g, r, 0, false, false, tx * TILE + 8, ty * TILE + 10);
-		return;
-	}
-	if (*t == TILE_KEY_CHEST) {
-		if (sword || g->p.dir != DIR_UP || g->p.lower_floor != g->key_lower) return;
-		if (g->p.keys >= MAX_KEYS) { refuse_full(g); return; }
-		const int cell = g->cy * DUN_GRID + g->cx;
-		g->looted[cell] |= LOOTED_OBJECTIVE_KEY;
-		g->key_chest_open[cell / 32] |= 1u << (cell % 32);
-		*t = TILE_KEY_CHEST_OPEN;
-		chest_start(g, (Reward){20,0,1}, 0, false, false, tx * TILE + 8, ty * TILE + 10);
-		return;
-	}
-	if (*t == TILE_QUEST_BUSH && sword) {
-		if (game_quest_receive(g, VQ_BOOK)) { *t = 0; g->events |= EV_BREAK | EV_ITEM; dialogue_open(&g->dlg, "You found a book!"); }
-		return;
-	}
-	if ((*t == TILE_CRYSTAL || *t == 5 || *t == 6) &&
-	    prop_floor(g, tx, ty) != g->p.lower_floor) return;
-	if (*t == TILE_CRYSTAL && sword) { crystal_toggle(g); return; }
-	if (*t == 5) {
-		/* The blade cuts pots when its collision becomes active; A lifts them. */
-		if (sword || g->p.carry || g->p.state != PS_FREE) return;
-		g->p.carry_pot_drop = DROP_NONE;
-		remove_pot(g, tx, ty, true);
-		g->p.carry_orb = 0;
-		g->p.state = PS_LIFT;
-		g->p.st = LIFT_TICKS;
-	} else if (*t == 6 && !sword) {
-		torch_light_up(g, tx, ty); /* Interact: A against an unlit torch */
-	} else if (*t == 11 && !sword && g->p.dir == DIR_RIGHT) {
-		/* The original only offers the save to a Link facing the tent from its left. */
-		g->tent_ask = true;
-	} else if (*t == 7 || *t == TILE_LARGE_CHEST || *t == TILE_ALTAR_CHEST) {
-		if (sword || g->p.dir != DIR_UP || prop_floor(g, tx, ty) != g->p.lower_floor ||
-		    (*t == TILE_ALTAR_CHEST && row_slot < 0)) return;
-		const uint32_t salt = *t == TILE_ALTAR_CHEST ? 160u + 20u * (unsigned)row_slot : 0;
-		const bool large = *t == TILE_LARGE_CHEST;
-		const bool cursed = !large && chest_cursed(g, salt);
-		const Reward reward = cursed ? (Reward){0} : chest_reward(g, large, salt);
-		if (!chest_can_start(g, reward, cursed)) return;
-		if (g->level > 0) {
-			const int cell = g->cy * DUN_GRID + g->cx;
-			if (*t == TILE_ALTAR_CHEST) g->altar_looted[cell] |= (uint8_t)(1u << row_slot);
-			else g->looted[cell] |= 1;
-		}
-		*t = large ? TILE_LARGE_CHEST_OPEN : TILE_CHEST_OPEN;
-		chest_start(g, reward, salt, cursed, false, tx * TILE + 8, ty * TILE + (large ? 2 : 10));
-	}
-}
-
-/* oLink_Step calls Interact before Facing_Check and before applying vx/vy.
-   A small held Circle Pad direction must not turn Link away or move him out
-   of an already valid chest interaction before the button is processed. */
-static bool chest_before_move(Game *g)
-{
- if(g->outside || g->p.dir!=DIR_UP)return false;
- const int cell=g->cy*DUN_GRID+g->cx;
- const float x=g->p.x,y=g->p.y-14;
- for(int i=0;i<g->nfixed_chests;i++){
-  const FixedChest *s=&g->fixed_chests[i];const RtRect *q=&s->rect;
-  if(s->lower==g->p.lower_floor && !(g->fixed_chest_open[cell]&(1u<<i)) &&
-     x>=q->x && x<q->x+q->w && y>=q->y && y<q->y+q->h){
-   fixed_chest_action(g);return g->chest.tick || g->dlg.active;
-  }
- }
- const int tx=(int)floorf(x/TILE),ty=(int)floorf(y/TILE);
- if(tx>=1 && tx<COLS-1 && ty>=1 && ty<ROWS-1){
-  const int t=g->tiles[ty][tx];
-  if(t==7 || t==TILE_LARGE_CHEST || t==TILE_ALTAR_CHEST || t==TILE_KEY_CHEST ||
-     t==TILE_KINSTONE_CHEST_0 || t==TILE_KINSTONE_CHEST_1){
-   use_tile(g,false);
-   if(g->chest.tick || g->dlg.active)return true;
-  }
- }
- /* Shop chests use the normal offer/confirmation path. The filter keeps
-    other purchases and activities in their existing input order. */
- return shop_action(g, true);
-}
-
-/* Pushing against a locked door spends a key and opens it from both sides; true when it just opened. */
-static bool push_door(Game *g)
-{
-	Player *p = &g->p;
-	const int side = DIR_SIDE[p->dir];
-	DunSide *e = &g->edges[side];
-	const bool lateral = horizontal(side);
-	const float along = lateral ? p->y : p->x;
-	const float front = side == SIDE_TOP ? p->y + WT : side == SIDE_BOTTOM ? ROOM_H - p->y - WB :
-	    side == SIDE_LEFT ? p->x + WL : ROOM_W - p->x - WR;
-	if (front > TILE + 10) return false;
-	int slot = -1, tile = 0;
-	float aim = along, nearest = DUN_DOOR_HALF + 16;
-	for (int k = 0; k < e->n; k++) {
-		const int t = e->tile[k];
-		if ((e->lower[k] != 0) != p->lower_floor || (t != 8 && t != 9)) continue;
-		const float centre = e->pos[k] + (lateral ? -(WT + WB) / 2 : 0);
-		const float delta = fabsf(centre - along);
-		if (delta > nearest) continue;
-		/* Test the approach with this panel temporarily open. The real lock,
-		   walls, props and other floor stay intact until the key is spent. */
-		e->tile[k] = 0;
-		const float depth = fmaxf(0, front - TILE);
-		const float x = lateral ? p->x : centre, y = lateral ? centre : p->y;
-		const bool clear = player_free(g, x, y) &&
-		    door_walk_segment(g, p->x, p->y, x, y) &&
-		    door_walk_segment(g, x, y, x + depth * SDX[side], y + depth * SDY[side]);
-		e->tile[k] = t;
-		if (clear) { nearest = delta; slot = k; aim = centre; tile = t; }
-	}
-	if (slot < 0) return false;
-	if (tile == 9) {
-		const int hint = in_boss_arena(g) || final_gate_cell(g) ? GOT_SEALED_DOOR : GOT_SWITCH_DOOR;
-		if (g->got != hint || !g->got_timer) { say(g, hint, 90); g->events |= EV_LOCKED; }
-		return false;
-	}
-	bool royal = g->level == 6 && g->dun.map[g->cy][g->cx] == 1 && side == SIDE_TOP;
-	const bool master = (p->items & ITEM_MASTER_KEY) != 0;
-	if (royal ? !(p->quest.items & VQ_TREASURE_KEY) : !master && p->keys <= 0) {
-		const int hint = royal ? GOT_ROYAL_KEY : GOT_NEED_KEY;
-		if (g->got == hint && g->got_timer > 0) return false;
-		say(g, hint, 90);
-		g->events |= EV_LOCKED;
-		return false;
-	}
-	if (royal) p->quest.items &= ~VQ_TREASURE_KEY; else if (!master) p->keys--;
-	const int cell = g->cy * DUN_GRID + g->cx, pos = e->pos[slot];
-	g->unlocked_doors[cell][side] |= 1u << e->id[slot];
-	/* Keep the existing map/quest flag, without treating every door on
-	   this side as opened or revealing a nearby bomb passage. */
-	if (g->secret_edge[side] < 0) g->opened[cell] |= (uint8_t)(1 << side);
-	const int nx = g->cx + SDX[side], ny = g->cy + SDY[side], back = (side + 2) % 4;
-	if (nx >= 0 && ny >= 0 && nx < DUN_GRID && ny < DUN_GRID && g->dun.map[ny][nx] >= 0) {
-		DunSide linked[4]; dungeon_openings(&g->dun, nx, ny, linked);
-		int best = -1, distance = 16;
-		for (int i = 0; i < linked[back].n; i++) {
-			const int d = abs(linked[back].pos[i] - pos);
-			if (linked[back].status[i] == DOOR_LOCKED && linked[back].lower[i] == e->lower[slot] && d < distance) {
-				best = i; distance = d;
-			}
-		}
-		if (best >= 0) g->unlocked_doors[ny * DUN_GRID + nx][back] |= 1u << linked[back].id[best];
-	}
-	replace_door_tiles(g, side, pos, p->lower_floor, 8, 0);
-	if (lateral) p->y = aim; else p->x = aim;
-	g->events |= EV_UNLOCK;
-	return true;
-}
-
-static int free_bomb_slot(const Game *g)
-{
-	for (int i = 0; i < MAX_BOMBS; i++) if (!g->bombs[i].alive) return i;
-	return -1;
-}
-
-static void place_bomb(Game *g)
-{
-	Player *p = &g->p;
-	int i = free_bomb_slot(g);
-	Bomb *slot = i >= 0 ? &g->bombs[i] : NULL;
-	if (!slot || p->bombs <= 0) { g->events |= EV_ERROR; return; }
-	float x = p->x + DX[p->dir] * 12, y = p->y + DY[p->dir] * 12;
-	if (game_wall(g, x, y)) { x = p->x; y = p->y; }
-	*slot = (Bomb){ .x = x, .y = y, .fuse = 80, .alive = true, .lower = p->lower_floor };
-	p->bombs--;
-	g->events |= EV_BOMB_DROP;
-}
-
-static void lift_inventory_bomb(Game *g)
-{
-	Player *p = &g->p;
-	const int i = free_bomb_slot(g);
-	g->bombs[i] = (Bomb){ .x = p->x, .y = p->y, .fuse = 80, .alive = true, .lower = p->lower_floor };
-	p->bombs--;
-	g->carry_bomb = i + 1;
-	p->state = PS_LIFT; p->st = LIFT_TICKS;
-	g->events |= EV_ITEM;
-}
-
-static bool lift_placed_bomb(Game *g)
-{
-	const Player *p = &g->p;
-	const float x = p->x + DX[p->dir] * 10, y = p->y + DY[p->dir] * 10;
-	for (int i = 0; i < MAX_BOMBS; i++) {
-		Bomb *b = &g->bombs[i];
-		if (!b->alive || b->fuse <= 0 || b->z > 2 || b->lower != p->lower_floor ||
-		    dist(x, y, b->x, b->y) > 12) continue;
-		g->carry_bomb = i + 1;
-		g->p.state = PS_LIFT; g->p.st = LIFT_TICKS;
-		return true;
-	}
-	return false;
-}
-
-static bool throw_inventory_bomb(Game *g)
-{
-	if (!g->carry_bomb) return false;
-	Bomb *b = &g->bombs[g->carry_bomb - 1];
-	Player *p = &g->p;
-	g->carry_bomb = 0;
-	if (!b->alive) return false;
-	b->x = p->x; b->y = p->y; b->lower = p->lower_floor; b->z = 18; b->vz = 0.5f;
-	b->vx = DX[p->dir] * 4; b->vy = DY[p->dir] * 4;
-	b->fuse = 100; /* GameMaker: 40 ticks before flashing, then 60 before the blast. */
-	p->carry = false; p->state = PS_THROW; p->st = THROW_TICKS;
-	g->hinox_throw_anim = true; /* same carried-bomb sprite during the throw */
-	g->events |= EV_BOMB_DROP;
-	return true;
-}
-
-#define BOMB_RADIUS 24 /* Bomb_CheckLinkDamage and the blast that hurts enemies */
-
-/* Cracked walls and pots feel a wider blast than the 24-pixel one that hurts. */
-static void explode(Game *g, const Bomb *bomb, int enemy_radius)
-{
-	const float radius = 30;
-	enemies_hit_circle(g, WC_BOMB, bomb->x, bomb->y, enemy_radius, bomb->lower);
-	if (g->outside) outside_blast(g, bomb->x, bomb->y);
-	for (int y = 1; y < ROWS - 1; y++)
-		for (int x = 1; x < COLS - 1; x++)
-			if (g->tiles[y][x] == 5 && prop_floor(g, x, y) == bomb->lower && dist(x * TILE + 8, y * TILE + 8, bomb->x, bomb->y) < radius) {
-				const bool is_switch = remove_pot(g, x, y, false);
-				g->events |= EV_BREAK;
-				if (!is_switch) drop_pot_floor(g, x * TILE + 8, y * TILE + 8, bomb->lower);
-			}
-	if (bomb->lower == game_floor_at(g, ROOM_W / 2, ROOM_H / 2)) boss_hit_circle(g, WC_BOMB, bomb->x, bomb->y, BOMB_RADIUS);
-	for (int s = 0; s < 4 && g->level > 0; s++) {
-		int pos;
-		bool lower;
-		if (!dungeon_secret_door_info(&g->dun, g->cx, g->cy, s, &pos, &lower) || bomb->lower != lower) continue;
-		float wx = s == SIDE_LEFT ? 8 : s == SIDE_RIGHT ? ROOM_W - 8 : (float)pos, wy = s == SIDE_TOP ? 8 : s == SIDE_BOTTOM ? ROOM_H - 8 : (float)pos;
-		if (dist(wx, wy, bomb->x, bomb->y) > radius + 16 || !dungeon_open_secret(&g->dun, g->cx, g->cy, s)) continue;
-		g->opened[g->cy * DUN_GRID + g->cx] |= (uint8_t)(1 << s);
-		int nx = g->cx + SDX[s], ny = g->cy + SDY[s];
-		if (nx >= 0 && ny >= 0 && nx < DUN_GRID && ny < DUN_GRID && g->dun.map[ny][nx] >= 0)
-			g->opened[ny * DUN_GRID + nx] |= (uint8_t)(1 << ((s + 2) % 4));
-		read_edges(g, true);
-		replace_door_tiles(g, s, pos, lower, 1, 0);
-		clear_door_pots(g);
-		say(g, GOT_SECRET, 120);
-		g->events |= EV_SECRET;
-	}
-}
-
-static bool update_bombs(Game *g)
-{
-	for (int i = 0; i < MAX_BOMBS; i++) {
-		Bomb *b = &g->bombs[i];
-		if (!b->alive) continue;
-		if (g->carry_bomb == i + 1) {
-			if (g->p.carry || g->p.state == PS_LIFT) { b->x = g->p.x; b->y = g->p.y; b->lower = g->p.lower_floor; continue; }
-			g->carry_bomb = 0;
-		}
-		if (b->z > 0) {
-			if (!game_wall_floor(g, b->x + b->vx, b->y, b->lower)) b->x += b->vx; else b->vx = 0;
-			if (!game_wall_floor(g, b->x, b->y + b->vy, b->lower)) b->y += b->vy; else b->vy = 0;
-			b->z += b->vz; b->vz -= 0.175f;
-			if (b->z < 0) b->z = 0;
-		}
-		if (b->fuse > 0) {
-			if (--b->fuse > 0) continue;
-			b->blast = 20;
-			g->events |= EV_BOMB_BLOW;
-			explode(g, b, BOMB_RADIUS);
-			float speed;
-			int ticks;
-			const float hearts = combat_bomb_damage(dist(g->p.x, g->p.y, b->x, b->y), &speed, &ticks);
-			if (b->lower == g->p.lower_floor && hearts > 0 && !game_pendant_active(g, PEND_PROTECTION) && game_link_hit(g, b->x, b->y, speed, ticks, hearts)) return true;
-		} else if (--b->blast <= 0) b->alive = false;
-	}
-	return false;
-}
-
-static void update_boomerang(Game *g)
-{
-	Boomerang *b = &g->boomerang;
-	if (!b->alive) return;
-	const float speed = 3.5f;
-	if (!b->back) {
-		float nx = b->x + DX[b->dir] * speed, ny = b->y + DY[b->dir] * speed;
-		cut_bushes_in(g, nx - 4, ny - 4, nx + 4, ny + 4);
-		if (projectile_wall_floor(g, nx, ny, b->lower) || b->travelled >= 80) b->back = true;
-		else { b->x = nx; b->y = ny; b->travelled += (int)speed; }
-	} else {
-		if (b->lower != g->p.lower_floor) { b->alive = false; return; }
-		float len = dist(g->p.x, g->p.y, b->x, b->y);
-		if (len < 8) { b->alive = false; return; }
-		b->x += (g->p.x - b->x) / len * speed * 1.3f;
-		b->y += (g->p.y - b->y) / len * speed * 1.3f;
-		cut_bushes_in(g, b->x - 4, b->y - 4, b->x + 4, b->y + 4);
-	}
-	enemies_hit_circle(g, WC_BOOMERANG, b->x, b->y, 8, b->lower);
-	for (int i = 0; i < MAX_PICKUPS; i++) {
-		Pickup *k = &g->pickups[i];
-		if (k->alive && k->lower == b->lower && k->kind != PICK_CONTAINER && dist(k->x, k->y, b->x, b->y) < 12) { k->x = b->x; k->y = b->y; }
-	}
-}
-
-void shot_fire_ex(Game *g, float x, float y, float vx, float vy, int kind, float damage, float knock, int ticks, int style, bool lower)
-{
-	for (int i = 0; i < MAX_SHOTS; i++) {
-		if (g->shots[i].alive) continue;
-		g->shots[i] = (Shot){ .x = x, .y = y, .vx = vx, .vy = vy, .alive = true, .kind = kind, .dmg = damage, .knock = knock, .ticks = ticks, .style = style, .lower = lower };
-		return;
-	}
-}
-
-void enemy_bomb_fire(Game *g, float x, float y, float vx, float vy, float z, bool lower)
-{
-	for (int i = 0; i < MAX_SHOTS; i++) {
-		if (g->shots[i].alive) continue;
-		g->shots[i] = (Shot){ .x = x, .y = y, .vx = vx, .vy = vy, .alive = true, .style = 4, .z = z, .lower = lower };
-		return;
-	}
-}
-
-void hinox_bomb_fire(Game *g, float x, float y, float vx, float vy, bool lower)
-{
-	for (int i = 0; i < MAX_SHOTS; i++) {
-		if (g->shots[i].alive) continue;
-		/* GameMaker waits 30 ticks before it starts flashing, then 60 more before it explodes. */
-		g->shots[i] = (Shot){ .x = x, .y = y, .vx = vx, .vy = vy, .alive = true, .style = 6, .z = 18, .vz = 1.5f, .life = 90, .lower = lower };
-		return;
-	}
-}
-
-void shot_fire(Game *g, float x, float y, float vx, float vy, int kind, float damage, bool lower)
-{
-	shot_fire_ex(g, x, y, vx, vy, kind, damage, 1.25f, 12, 0, lower);
-}
-
-/* Hinox uses oBomb, so its lit bomb can be picked up before the fuse ends. */
-static bool hinox_lift_bomb(Game *g)
-{
-	Player *p = &g->p;
-	float x = p->x + DIR_DX[p->dir] * 10, y = p->y + LINK_ORIGIN_Y + DIR_DY[p->dir] * 10;
-	for (int i = 0; i < MAX_SHOTS; i++) {
-		Shot *s = &g->shots[i];
-		if (!s->alive || s->lower != p->lower_floor || s->style != 6 || s->z > 8 || dist(x, y, s->x, s->y) > 14) continue;
-		s->style = 7; s->vx = s->vy = s->vz = 0;
-		g->carry_shot = i + 1; p->state = PS_LIFT; p->st = LIFT_TICKS;
-		return true;
-	}
-	return false;
-}
-static bool hinox_throw_bomb(Game *g)
-{
-	Player *p = &g->p; int i = g->carry_shot - 1;
-	if (i < 0 || i >= MAX_SHOTS) return false;
-	Shot *s = &g->shots[i];
-	g->carry_shot = 0;
-	if (!s->alive || s->style != 7) return false;
-	s->style = 6; s->lower = p->lower_floor; s->x = p->x; s->y = p->y + LINK_ORIGIN_Y - 1;
-	s->z = 18; s->vz = 0.5f; s->vx = DIR_DX[p->dir] * 4; s->vy = DIR_DY[p->dir] * 4;
-	p->carry = false; p->state = PS_THROW; p->st = THROW_TICKS; g->hinox_throw_anim = true;
-	return true;
-}
-
-static bool update_shots(Game *g)
-{
-	const Player *p = &g->p;
-	for (int i = 0; i < MAX_SHOTS; i++) {
-		Shot *s = &g->shots[i];
-		if (!s->alive) continue;
-		if (s->style == 5 || s->style == SHOT_RED_BOMB_BLAST) { if (--s->life <= 0) s->alive = false; continue; }
-		if (s->style == 7) {
-			if (g->carry_shot != i + 1 || (!p->carry && p->state != PS_LIFT)) {
-				g->carry_shot = 0; s->style = 6; s->z = 0; s->vx = s->vy = s->vz = 0;
-			} else { s->lower = p->lower_floor; s->x = p->x; s->y = p->y + LINK_ORIGIN_Y; s->z = 18; }
-		}
-		if (s->style == 4 || s->style == 6 || s->style == 7) {
-			const bool carried = s->style == 7, thrown = s->style != 4;
-			if (!carried && (!thrown || !game_wall_floor(g, s->x + s->vx, s->y, s->lower))) s->x += s->vx; else if (!carried) s->vx = 0;
-			if (!carried && (!thrown || !game_wall_floor(g, s->x, s->y + s->vy, s->lower))) s->y += s->vy; else if (!carried) s->vy = 0;
-			if (!carried) { s->vz -= thrown ? 0.175f : 0.05f; s->z += s->vz; }
-			if (thrown && s->z <= 0) { s->z = 0; s->vz = 0; s->vx *= 0.8f; s->vy *= 0.8f; }
-			if (s->x < 0 || s->y < 0 || s->x >= ROOM_W || s->y >= ROOM_H) { s->alive = false; continue; }
-			if ((!thrown && s->z <= 0) || (thrown && --s->life <= 0)) {
-				if (carried) { g->carry_shot = 0; g->p.carry = false; if (g->p.state == PS_LIFT) g->p.state = PS_FREE; }
-				s->z = 0; s->style = thrown ? SHOT_RED_BOMB_BLAST : 5; s->life = 20; g->events |= EV_BOMB_BLOW;
-				if (thrown) explode(g, &(Bomb){ .x = s->x, .y = s->y, .lower = s->lower }, 32);
-				if (s->lower == p->lower_floor && mask_overlap_circle(&MASK_LINK_HIT[0], p->x, p->y + LINK_ORIGIN_Y, s->x, s->y, thrown ? 24 : 12)) {
-					float speed; int ticks; const float d = dist(s->x, s->y, p->x, p->y + LINK_ORIGIN_Y - 6);
-					const float damage = combat_bomb_damage_max(d, thrown ? 4 : 2, &speed, &ticks);
-					if (damage > 0 && !game_pendant_active(g, PEND_PROTECTION) && game_link_hit(g, s->x, s->y, speed, ticks, damage)) return true;
-				}
-			}
-			continue;
-		}
-		s->x += s->vx; s->y += s->vy;
-		if (s->x < 4 || s->y < 4 || s->x > ROOM_W - 4 || s->y > ROOM_H - 4 || projectile_wall_floor(g, s->x, s->y, s->lower)) { s->alive = false; continue; }
-		if (s->lower != p->lower_floor) continue;
-		if (game_shield_blocks(g, s->x, s->y, s->kind) || (s->style == 0 && game_sword_hits(p, &SHOT_MASK, s->x, s->y, false))) {
-			s->alive = false;
-			g->events |= EV_CLINK;
-			continue;
-		}
-		if (game_link_touches(p, &SHOT_MASK, s->x, s->y)) {
-			s->alive = false;
-			if (game_link_hit(g, s->x, s->y, s->knock, s->ticks, s->dmg)) return true;
-		}
-	}
-	return false;
-}
-
-/* Ground items encode class, variant and amount in the pickup payload. */
-static int *inventory_stock(Player *p, int cls, int v)
-{
-	if (cls == 14 && v >= 0 && v < GEM_TYPES) return &p->gems[v];
-	if (cls == 23 && v == KINSTONE_UNTYPED) return &p->loot[LOOT_KINSTONE];
-	if (cls == 13 && v >= 0 && v < FOOD_COUNT) return &p->food[v];
-	if (cls == 33 && v >= 0 && v < 3) return &p->orbs[v];
-	if (cls != 36) return NULL;
-	switch (v) {
-	case 0: return &p->potions;
-	case 1: case 2: return &p->potion_extra[v - 1];
-	case 3: return &p->antidotes;
-	case 4: return &p->potion_extra[2];
-	default: return NULL;
-	}
-}
-
-static uint32_t inventory_tool_flag(int cls)
-{
-	switch (cls) {
-	case 6: return ITEM_BOOMERANG;
-	case 7: return ITEM_BOW;
-	case 9: return ITEM_CAPE;
-	case 19: return ITEM_HOOKSHOT;
-	default: return 0;
-	}
-}
-
-static bool recover_inventory_pickup(Game *g, int payload)
-{
-	const int cls = payload >> 16, v = (payload >> 8) & 255, amount = payload & 255;
-	Player *p = &g->p;
-	if (cls == 35 || cls == 48) {
-		const int cell = stock_slot(p, game_slot_cap(g), cls, v, amount, held_consumable(g, cls, v));
-		if (cell < 0) return false;
-		consumable_add(p, cell, cls, v, amount);
-		g->events |= EV_ITEM;
-		return true;
-	}
-	if (gem_bag_item(cls)) {
-		if (!game_inventory_add_treasure(p, game_slot_cap(g), cls, v, amount)) return false;
-		g->events |= EV_ITEM;
-		return true;
-	}
-	int *stock = inventory_stock(p, cls, v);
-	uint32_t flag = inventory_tool_flag(cls);
-	if (stock) {
-		const int max = cls == 13 ? MAX_FOOD : cls == 36 ? MAX_POTIONS : MAX_LOOT;
-		if (amount <= 0 || *stock + held_consumable(g, cls, v) + amount > max) return false;
-	} else if (flag) {
-		if ((p->items & flag) || (cls == 7 && v > 1)) return false;
-	} else if (cls == 38) {
-		if (v >= 4 || (p->rings & (1u << v))) return false;
-	} else if (cls == 39) {
-		if (v >= 6 || amount > 16 || (rod_mask(p) & (1u << v))) return false;
-	} else return false;
-
-	const int type = cls == 36 ? 5 : cls == 39 ? 4 : stock ? 3 : cls == 7 ? 2 : 1;
-	const int cell = inventory_find_slot(p->inventory, p->bag, p->extra_start_slots, (p->items & ITEM_GEM_BAG) != 0, cls, v, type);
-	if (cell < 32 && !inventory_cell_fits(g, cell)) return false;
-	if (stock) { *stock += amount; consumable_add(p, cell, cls, v, amount); }
-	else {
-		p->inventory[cell] = (InventorySlot){ cls, v, amount, 1 };
-		if (flag) p->items |= flag;
-		else if (cls == 38) p->rings |= 1u << v;
-		else { p->rod_owned |= 1u << v; p->rod_charges[v] = amount; }
-	}
-	g->events |= EV_ITEM;
-	return true;
-}
-
-static int inventory_drop_spot(const Game *g, float *x, float *y)
-{
-	const Player *p = &g->p;
-	int cell = -1;
-	for (int i = 0; i < normal_pickup_limit(g); i++) if (!g->pickups[i].alive) { cell = i; break; }
-	if (cell < 0 || p->carry || p->state != PS_FREE) return -1;
-	for (int i = 0; i < 4; i++) {
-		const int d = (p->dir + i) % 4;
-		const float px = p->x + 20 * DX[d], py = p->y + 20 * DY[d];
-		if (px < 16 || px >= ROOM_W - 16 || py < 16 || py >= ROOM_H - 16 || game_wall(g, px, py)) continue;
-		int tile = g->tiles[(int)py / TILE][(int)px / TILE];
-		if (tile == TILE_HOLE || tile == TILE_WATER) continue;
-		*x = px; *y = py;
-		return cell;
-	}
-	return -1;
-}
-
-bool game_inventory_can_drop(const Game *g, int index)
-{
-	const Player *p = &g->p;
-	const bool gem_cell = index >= 32 && index < INVENTORY_SLOT_COUNT && (p->items & ITEM_GEM_BAG);
-	if (!gem_cell && (index < inventory_columns(p->bag, p->extra_start_slots) || index >= inventory_capacity(p->bag, p->extra_start_slots))) return false;
-	const InventorySlot *s = &p->inventory[index];
-	const int use = game_inventory_item_use(s);
-	if (!s->enabled || (!(s->item_class == 14 || s->item_class == 23) && (use <= USE_BOMB || !game_item_owned(p, use)))) return false;
-	for (int i = 0; i < MAX_ENEMIES; i++)
-		if (g->enemies[i].stolen && g->enemies[i].stolen_slot == index + 1) return false;
-	float x, y;
-	return inventory_drop_spot(g, &x, &y) >= 0;
-}
-
-bool game_inventory_drop(Game *g, int index)
-{
-	if (!game_inventory_can_drop(g, index)) return false;
-	float x, y;
-	const int pickup = inventory_drop_spot(g, &x, &y);
-	if (pickup < 0) return false;
-	Player *p = &g->p;
-	InventorySlot *s = &p->inventory[index];
-	const int cls = s->item_class, v = s->item_index, amount = s->amount, use = game_inventory_item_use(s);
-	const bool equipped = game_inventory_equipped(p) == index + 1;
-	int *stock = inventory_stock(p, cls, v);
-	if (stock) {
-		if (amount <= 0 || *stock < amount) return false;
-		*stock -= amount;
-	} else if ((cls == 23 && v >= 0 && v < KINSTONE_TYPES && amount > 0) || cls == 35 || cls == 48) {
-		/* These amounts already live in the physical cell. */
-	} else if (cls == 38 && v >= 0 && v < 4) p->rings &= ~(1u << v);
-	else if (cls == 39 && v >= 0 && v < 6) {
-		p->rod_owned &= ~(1u << v); p->rod_charges[v] = 0;
-		if (v == 2) p->items &= ~ITEM_ROD;
-	} else {
-		const uint32_t flag = inventory_tool_flag(cls);
-		if (!flag) return false;
-		p->items &= ~flag;
-		if (cls == 9) p->cape_on = false;
-	}
-	*s = (InventorySlot){ -1, -1, 0, 1 };
-	if (equipped || p->equipped_cell == index + 1) p->equipped_cell = 0;
-	if (use >= 0 && p->sel == use && (equipped || (!game_select_available_variant(p, use) && !game_item_owned(p, use)))) p->sel = USE_BOMB;
-	g->pickups[pickup] = (Pickup){ x, y, PICK_INVENTORY, 16, true, (cls << 16) | (v << 8) | amount, p->lower_floor };
-	return true;
-}
-
-/* Takes the pickup; true when it killed Link (a heart under the hearts curse). A pickup the inventory has no room for stays where it lies. */
-static bool collect(Game *g, Pickup *k)
-{
-	Player *p = &g->p;
-	switch (k->kind) {
-	case PICK_INVENTORY: if (!recover_inventory_pickup(g, k->amount)) return false; break;
-	case PICK_REWARD:
-		if (!reward_try_silent(g, (Reward){ k->amount >> 16, (k->amount >> 8) & 255, k->amount & 255 })) return false;
-		break;
-	case PICK_RUPEE: add_rupees(g, k->amount > 0 ? k->amount : 1); g->events |= EV_RUPEE; break;
-	case PICK_HEART:
-		game_curse_task(g, CT_COLLECT, CI_HEARTS, 1);
-		if (game_cursed(g, CE_HEARTS)) {
-			/* Item_Consume: the heart hurts for half a heart, and does nothing at all to a Link who is flashing */
-			k->alive = false;
-			if (p->hurt > 0) return false;
-			p->hp -= HP_HEART / 2;
-			g->events |= EV_HURT;
-			if (p->hp <= 0) { kill_link(g); return true; }
-			game_link_bounce(g, p->x, p->y, 0, 10);
-			return false;
-		}
-		heal(g, k->amount > 0 ? k->amount : HP_HEART, false);
-		g->events |= EV_HEART;
-		break;
-	case PICK_FAIRY: if (p->hp >= p->maxhp || game_cursed(g, CE_HEALTH)) return false; heal(g, 8 * HP_HEART, false); g->events |= EV_HEART; break;
-	case PICK_OBJECTIVE_KEY:
-		if (p->lower_floor != g->key_lower) return false;
-		if (p->keys >= MAX_KEYS) { refuse_full(g); return false; }
-		g->looted[g->cy * DUN_GRID + g->cx] &= (uint8_t)~LOOTED_KEY_RELEASED;
-		g->looted[g->cy * DUN_GRID + g->cx] |= LOOTED_OBJECTIVE_KEY;
-		p->keys++; say(g, GOT_KEY, 90); g->events |= EV_KEY;
-		break;
-	case PICK_KEY: if (p->keys < MAX_KEYS) p->keys++; g->got = GOT_KEY; g->got_timer = 90; g->events |= EV_KEY; break;
-	case PICK_BOMBS: if (p->bombs >= bomb_room(g)) return false; p->bombs = clampi(p->bombs + (k->amount > 0 ? k->amount : 3), bomb_room(g)); g->events |= EV_RUPEE; break;
-	case PICK_ARROWS: if (p->quiver >= arrow_room(g)) return false; p->quiver = clampi(p->quiver + (k->amount > 0 ? k->amount : 5), arrow_room(g)); g->events |= EV_RUPEE; break;
-	case PICK_MAGIC: add_magic(g, k->amount > 0 ? k->amount : 4); g->events |= EV_RUPEE; break;
-	case PICK_GEM:
-		if (!game_inventory_add_treasure(p, game_slot_cap(g), 14, k->amount, 1)) return false;
-		g->got_index = k->amount; g->got = GOT_GEM; g->got_timer = 90; g->events |= EV_ITEM; break;
-	case PICK_KINSTONE:
-		if (!game_inventory_add_treasure(p, game_slot_cap(g), 23, k->amount, 1)) return false;
-		g->got_index = k->amount; say(g, GOT_KINSTONE, 90); g->events |= EV_ITEM; break;
-	case PICK_STOPWATCH:
-		for (int i = 0; i < MAX_ENEMIES; i++) {
-			Enemy *e = &g->enemies[i];
-			if (!e->alive || e->energy <= 0.05f || e->state == ES_BURN || e->state == ES_FROZEN) continue;
-			if (e->type == EN_PIKIT) enemy_restore_stolen(g, e);
-			e->stopwatch = true; e->state = ES_FROZEN; e->vx = e->vy = e->vz = 0; e->hit_allowed = true;
-		}
-		g->got = GOT_STOPWATCH; g->got_timer = 90; g->events |= EV_ITEM;
-		break;
-	case PICK_FOOD:
-		if (!give_ex(g, GOT_FOOD, k->amount >= 0 && k->amount < FOOD_COUNT ? k->amount : 0)) return false;
-		if (g->level == 6 && g->egg_drop[k - g->pickups]) {
-			g->chicken_eggs[g->cy * DUN_GRID + g->cx] |= 1u << (g->egg_drop[k - g->pickups] - 1);
-			g->egg_drop[k - g->pickups] = 0;
-		}
-		break;
-	case PICK_CONTAINER:
-		take_container(g);
-		g->container_taken = true;
-		g->got = GOT_CONTAINER; g->got_timer = 180;
-		break;
-	}
-	k->alive = false;
-	return false;
-}
-
-bool game_item_owned(const Player *p, int use)
-{
-	if (use > USE_BOMB && use < USE_COUNT && (p->stolen_items & (1u << use))) return false;
-	switch (use) {
-	case USE_BOMB: return true;
-	case USE_BOOMERANG: return p->items & ITEM_BOOMERANG;
-	case USE_BOW: return p->items & ITEM_BOW;
-	case USE_HOOKSHOT: return p->items & ITEM_HOOKSHOT;
-	case USE_ROD: return rod_mask(p) != 0;
-	case USE_POTION: return game_potion_count(p) > 0;
-	case USE_FOOD: return food_available(p);
-	case USE_ANTIDOTE: return p->antidotes > 0 && variant_available(p, 36, 3, true);
-	case USE_SODA: return available_soda(p) >= 0;
-	case USE_COUPON: return available_consumable(p, 48) >= 0;
-	case USE_RING: return p->rings != 0;
-	case USE_CAPE: return (p->items & ITEM_CAPE) != 0;
-	case USE_ORB: return orb_total(p) > 0;
-	}
-	return false;
-}
-
-static void cycle_item(Game *g)
-{
-	Player *p = &g->p;
-	for (int i = 1; i <= USE_COUNT; i++) {
-		int n = (p->sel + i) % USE_COUNT;
-		if (game_item_owned(p, n)) {
-			p->sel = n;
-			p->equipped_cell = n == USE_COUPON ? available_consumable(p, 48) + 1 : 0;
-			return;
-		}
-	}
-}
-
-static bool shoot(Game *g, bool fire)
-{
-	Player *p = &g->p;
-	const int count = !fire && game_bow_variant(p) == 1 ? 3 : 1;
-	Arrow *slots[3]; int free_slots = 0;
-	for (int i = 0; i < MAX_ARROWS && free_slots < count; i++)
-		if (!g->arrows[i].alive) slots[free_slots++] = &g->arrows[i];
-	if (fire && (!(rod_mask(p) & (1u << p->rod_kind)) || !variant_available(p, 39, p->rod_kind, false))) game_rod_next(p);
-	const int kind = p->rod_kind;
-	const int discounted = game_pendant_active(g, PEND_MAGIC) ? ROD_COST * 3 / 4 : ROD_COST;
-	const int cost = game_cursed(g, CE_MAGIC_COST) ? 2 * discounted : discounted;
-	const bool charged = fire && (p->rod_owned & (1u << kind));
-	if (free_slots != count || (!fire && p->quiver <= 0) || (fire && (charged ? p->rod_charges[kind] <= 0 : p->magic < cost))) { g->events |= EV_ERROR; return false; }
-	const float speed = fire ? 3.0f : 7.0f;
-	for (int i = 0; i < count; i++) {
-		const float side = i == 0 ? 0 : i == 1 ? -1.25f : 1.25f;
-		*slots[i] = (Arrow){ p->x + DX[p->dir] * 10, p->y + DY[p->dir] * 10,
-		    DX[p->dir] * speed + (DY[p->dir] ? side : 0), DY[p->dir] * speed + (DX[p->dir] ? side : 0),
-		    fire ? 45 : 60, true, fire, kind, p->lower_floor };
-	}
-	if (fire) { if (charged) { p->rod_charges[kind]--; inventory_set_amount(p, 39, kind, p->rod_charges[kind]); } else p->magic -= cost; g->events |= EV_FIRE; }
-	else { p->quiver--; g->events |= EV_ARROW; }
-	return true;
-}
-
-/* Item_CanConsume: a health item needs missing health and no health curse. */
-static bool can_heal(const Game *g) { return g->p.hp < g->p.maxhp && !game_cursed(g, CE_HEALTH); }
-
-static void drink(Game *g)
-{
-	Player *p = &g->p;
-	if (!game_potion_selected_count(p)) game_potion_next(p);
-	const int kind = p->potion_kind;
-	const bool can_magic = p->magic < MAX_MAGIC && !game_cursed(g, CE_MAGIC);
-	if (!game_potion_selected_count(p) || (kind == 1 && !can_magic) ||
-	    ((kind == 0 || kind == 3) && !can_heal(g)) || (kind == 2 && !can_heal(g) && !can_magic)) { g->events |= EV_ERROR; return; }
-	if (!kind) p->potions--; else p->potion_extra[kind - 1]--;
-	consumable_remove(g, 36, kind == 3 ? 4 : kind);
-	if (kind != 1) heal(g, kind == 3 ? 8 * HP_HEART : p->maxhp, false);
-	if (kind == 1 || kind == 2) add_magic(g, MAX_MAGIC);
-	if (!game_potion_count(p)) p->sel = USE_BOMB;
-	else if (!game_potion_selected_count(p)) game_potion_next(p);
-	g->events |= EV_HEART;
-}
-
-/* The port eats for Link: the weakest meal that covers the hearts he is missing, else the strongest he has. */
-static int meal_class(const Player *p, int missing)
-{
-	for (int hearts = 2; hearts <= 6; hearts++)
-		for (int c = 0; c < FOOD_GOLDEN_EGG; c++)
-			if (game_food_hearts(c) == hearts && hearts * HP_HEART >= missing &&
-			    p->food[c] > 0 && variant_available(p, 13, c, true)) return c;
-	for (int hearts = 6; hearts >= 2; hearts--)
-		for (int c = 0; c < FOOD_GOLDEN_EGG; c++)
-			if (game_food_hearts(c) == hearts && p->food[c] > 0 && variant_available(p, 13, c, true)) return c;
-	if (p->food[FOOD_GOLDEN_EGG] > 0 && variant_available(p, 13, FOOD_GOLDEN_EGG, true)) return FOOD_GOLDEN_EGG;
-	return -1;
-}
-
-static void consume_food(Game *g, int variant)
-{
-	const int hearts = variant == FOOD_GOLDEN_EGG && (g->challenges & CH_LOW_HEALTH) ? 5 : game_food_hearts(variant);
-	heal(g, hearts * HP_HEART, false);
-	if (variant == FOOD_GOLDEN_EGG) add_rupees(g, 200);
-}
-
-static void eat(Game *g)
-{
-	Player *p = &g->p;
-	const int c = meal_class(p, p->maxhp - p->hp);
-	if (c < 0 || (c != FOOD_GOLDEN_EGG && !can_heal(g))) { g->events |= EV_ERROR; return; }
-	p->food[c]--;
-	consumable_remove(g, 13, c);
-	consume_food(g, c);
-	if (!food_available(p)) p->sel = USE_BOMB;
-	g->events |= EV_HEART;
-}
-
-/* Item_CanConsume: the antidote works while Link is cursed. */
-static void take_antidote(Game *g)
-{
-	Player *p = &g->p;
-	if (p->antidotes <= 0 || !g->curse.on) { g->events |= EV_ERROR; return; }
-	p->antidotes--;
-	consumable_remove(g, 36, 3);
-	if (p->antidotes == 0) p->sel = USE_BOMB;
-	curse_lift(g);
-	dialogue_open(&g->dlg, "Oof, tastes awful!\\You are now uncursed!");
-	g->events |= EV_ITEM;
-}
-
-static int magic_cost(const Game *g, int amount)
-{
-	int cost = game_pendant_active(g, PEND_MAGIC) ? (amount * 3 + 3) / 4 : amount;
-	return game_cursed(g, CE_MAGIC_COST) ? cost * 2 : cost;
-}
-static bool cape_can_use(const Game *g)
-{
-	return g->p.cape_on || g->p.magic >= magic_cost(g, 1);
-}
-
-static void use_cape(Game *g)
-{
-	Player *p = &g->p;
-	if (!cape_can_use(g)) { g->events |= EV_ERROR; return; }
-	if (p->cape_on) { p->cape_on = false; return; }
-	p->magic -= magic_cost(g, 1); p->cape_on = true; p->cape_tick = 30;
-}
-
-static bool orb_can_lift(const Player *p, int kind)
-{
-	return kind >= 0 && kind < 3 && p->orbs[kind] > 0 && variant_available(p, 33, kind, true);
-}
-
-static void lift_orb(Game *g, int kind, int index)
-{
-	Player *p = &g->p;
-	p->orbs[kind]--;
-	if (index < 0) consumable_remove(g, 33, kind);
-	else consumable_remove_at(g, index, 33, kind);
-	p->carry_orb = kind + 1; p->state = PS_LIFT; p->st = LIFT_TICKS;
-	if (p->sel == USE_ORB && !game_select_available_variant(p, USE_ORB)) p->sel = USE_BOMB;
-	g->events |= EV_ITEM;
-}
-
-static bool ring_drops_ammo(const Game *g, int kind)
-{
-	return (kind == 2 && g->p.bombs >= bomb_room(g)) || (kind == 3 && g->p.quiver >= arrow_room(g));
-}
-
-static bool ring_can_use(const Game *g, int kind)
-{
-	const Player *p = &g->p;
-	if (kind < 0 || kind >= 4 || p->magic < magic_cost(g, 8) || (kind == 0 && !can_heal(g)) ||
-	    (kind == 1 && (game_cursed(g, CE_RUPEES) || p->rupees >= game_rupee_cap(g) - game_stolen_rupees(g)))) return false;
-	if (!ring_drops_ammo(g, kind)) return true;
-	for (int i = 0; i < normal_pickup_limit(g); i++) if (!g->pickups[i].alive) return true;
-	return false;
-}
-
-/* When its bag is full, the ring drops ammunition on the floor. */
-static void use_ring(Game *g, int kind)
-{
-	Player *p = &g->p;
-	if (!ring_can_use(g, kind)) { g->events |= EV_ERROR; return; }
-	const int cost = magic_cost(g, 8);
-	const bool drop = ring_drops_ammo(g, kind);
-	p->magic -= cost;
-	if (kind == 0) heal(g, HP_HEART, false);
-	if (kind == 1) add_rupees(g, 10);
-	if (kind == 2 && !drop) p->bombs++;
-	if (kind == 3 && !drop) p->quiver = clampi(p->quiver + 5, arrow_room(g));
-	if (drop) game_spawn_pickup(g, p->x + DX[p->dir] * 16, p->y + DY[p->dir] * 16, kind == 2 ? PICK_BOMBS : PICK_ARROWS, kind == 2 ? 1 : 5);
-	g->events |= EV_ITEM;
-}
-
-bool game_inventory_can_use(const Game *g, const InventorySlot *s)
-{
-	if (!g || !s || !s->enabled) return false;
-	const Player *p = &g->p;
-	int v = s->item_index;
-	switch (s->item_class) {
-	case 4: case 5:
-		return p->state == PS_FREE && !p->carry && p->bombs > 0 && free_bomb_slot(g) >= 0;
-	case 9:
-		return game_item_owned(p, USE_CAPE) && cape_can_use(g);
-	case 33:
-		return p->state == PS_FREE && !p->carry && s->amount > 0 && game_item_owned(p, USE_ORB) && orb_can_lift(p, v);
-	case 38:
-		return game_item_owned(p, USE_RING) && v >= 0 && v < 4 && (p->rings & (1u << v))
-		    && variant_available(p, 38, v, false) && !ring_drops_ammo(g, v) && ring_can_use(g, v);
-	}
-	if (s->amount <= 0) return false;
-	if (s->item_class == 13)
-		return v >= 0 && v < FOOD_COUNT && p->food[v] > 0 && game_item_owned(p, USE_FOOD) && (v == FOOD_GOLDEN_EGG || can_heal(g));
-	if (s->item_class == 35) return v >= 0 && v < SODA_FLAVORS && can_heal(g);
-	if (s->item_class != 36 || v < 0 || v > 4) return false;
-	if (v == 3) return p->antidotes > 0 && game_item_owned(p, USE_ANTIDOTE) && g->curse.on;
-	if (!game_item_owned(p, USE_POTION)) return false;
-	int amount = v == 0 ? p->potions : p->potion_extra[v == 4 ? 2 : v - 1];
-	bool magic = p->magic < MAX_MAGIC && !game_cursed(g, CE_MAGIC);
-	return amount > 0 && (v == 1 ? magic : v == 2 ? (can_heal(g) || magic) : can_heal(g));
-}
-
-bool game_inventory_use(Game *g, int index, const InventorySlot *s)
-{
-	if (!game_inventory_can_use(g, s)) return false;
-	Player *p = &g->p;
-	const int cls = s->item_class, v = s->item_index;
-	switch (cls) {
-	case 4: case 5: lift_inventory_bomb(g); return true;
-	case 9: use_cape(g); p->sel = USE_CAPE; p->equipped_cell = index >= 0 && index < INVENTORY_SLOT_COUNT && p->inventory[index].item_class == 9 ? index + 1 : 0; return true;
-	case 33: lift_orb(g, v, index); return true;
-	case 38: use_ring(g, v); return true;
-	}
-	if (cls == 35) {
-		if (!consumable_remove_at(g, index, cls, v)) return false;
-		heal(g, 3 * HP_HEART, false);
-		if (p->sel == USE_SODA && available_soda(p) < 0) p->sel = USE_BOMB;
-		g->events |= EV_HEART;
-		return true;
-	}
-	/* A projected legacy item has no physical cell to remove yet. */
-	consumable_remove_at(g, index, cls, v);
-	if (cls == 13) {
-		p->food[v]--;
-		consume_food(g, v);
-		if (p->sel == USE_FOOD && !food_available(p)) p->sel = USE_BOMB;
-		g->events |= EV_HEART;
-		return true;
-	}
-	if (v == 3) {
-		p->antidotes--;
-		if (p->sel == USE_ANTIDOTE && p->antidotes == 0) p->sel = USE_BOMB;
-		curse_lift(g);
-		dialogue_open(&g->dlg, "Oof, tastes awful!\\You are now uncursed!");
-		g->events |= EV_ITEM;
-		return true;
-	}
-	if (v == 0) p->potions--; else p->potion_extra[v == 4 ? 2 : v - 1]--;
-	if (v != 1) heal(g, v == 4 ? 8 * HP_HEART : p->maxhp, false);
-	if (v == 1 || v == 2) add_magic(g, MAX_MAGIC);
-	if (p->sel == USE_POTION && !game_select_available_variant(p, USE_POTION)) p->sel = USE_BOMB;
-	g->events |= EV_HEART;
-	return true;
-}
-
-bool game_rod_recharge(Game *g)
-{
-	Player *p = &g->p; const int kind = p->rod_kind, cost = magic_cost(g, ROD_COST);
-	if ((p->stolen_items & (1u << USE_ROD)) || kind < 0 || kind >= 6 || !(p->rod_owned & (1u << kind)) || p->rod_charges[kind] >= 16 || p->magic < cost) return false;
-	p->magic -= cost; p->rod_charges[kind]++; inventory_set_amount(p, 39, kind, p->rod_charges[kind]); return true;
-}
-/* Hold A facing a charger: one shot per 13 ticks for four magic. */
-static bool rod_charger_action(Game *g, const Input *in)
-{
-	Player *p = &g->p;
-	if (g->outside || p->dir != DIR_DOWN || p->sel != USE_ROD || p->carry || p->state != PS_FREE) { g->charger_delay = 0; return false; }
-	int x = (int)floorf(p->x / TILE), y = (int)floorf((p->y + 14) / TILE);
-	if (x < 0 || y < 0 || x >= COLS || y >= ROWS || g->tiles[y][x] != TILE_ROD_CHARGER ||
-	    game_floor_at(g, x * TILE + 8, y * TILE + 8) != p->lower_floor) { g->charger_delay = 0; return false; }
-	if (!(in->down & IN_ACTION) && !(in->pressed & IN_ACTION)) { g->charger_delay = 0; return false; }
-	if (g->charger_delay > 0) g->charger_delay--;
-	if (!g->charger_delay) {
-		if (game_rod_recharge(g)) g->events |= EV_ITEM;
-		else if (in->pressed & IN_ACTION) g->events |= EV_ERROR;
-		g->charger_delay = 13;
-	}
-	return true;
-}
-
-static void use_item(Game *g)
-{
-	Player *p = &g->p;
-	if (!game_item_owned(p, p->sel)) { g->events |= EV_ERROR; return; }
-	const int equipped = game_inventory_equipped(p);
-	if (equipped && (p->sel == USE_FOOD || p->sel == USE_POTION || p->sel == USE_ANTIDOTE || p->sel == USE_ORB)) {
-		if (!game_inventory_use(g, equipped - 1, &p->inventory[equipped - 1])) g->events |= EV_ERROR;
-		return;
-	}
-	switch (p->sel) {
-	case USE_COUPON: return; /* Redeemed automatically at the shop. */
-	case USE_SODA: {
-		const int cell = equipped ? equipped - 1 : available_soda(p);
-		if (cell < 0 || !game_inventory_use(g, cell, &p->inventory[cell])) g->events |= EV_ERROR;
-		return;
-	}
-	case USE_BOMB: place_bomb(g); return;
-	case USE_BOW: if (shoot(g, false)) p->use = BOW_TICKS; return;
-	case USE_ROD: if (shoot(g, true)) p->use = ROD_TICKS; return;
-	case USE_POTION: drink(g); return;
-	case USE_FOOD: eat(g); return;
-	case USE_ANTIDOTE: take_antidote(g); return;
-	case USE_RING: use_ring(g, p->ring_kind); return;
-	case USE_ORB:
-		if (!orb_can_lift(p, p->orb_kind)) game_orb_next(p);
-		if (!orb_can_lift(p, p->orb_kind)) { g->events |= EV_ERROR; return; }
-		lift_orb(g, p->orb_kind, -1);
-		return;
-	case USE_CAPE: use_cape(g); return;
-	case USE_HOOKSHOT:
-		if (g->hook.mode != HOOK_IDLE) { g->events |= EV_ERROR; return; }
-		g->hook = (Hook){ p->x, p->y, p->dir, 0, HOOK_OUT, p->lower_floor };
-		g->events |= EV_HOOK;
-		return;
-	}
-	if (g->boomerang.alive) { g->events |= EV_ERROR; return; }
-	g->boomerang = (Boomerang){ p->x, p->y, p->dir, 0, true, false, p->lower_floor };
-	g->events |= EV_BOOMERANG;
-	p->use = BOOMERANG_TICKS;
-}
-
-static void break_pot_floor(Game *g, int tx, int ty, bool lower)
-{
-	const bool is_switch = remove_pot(g, tx, ty, false);
-	g->events |= EV_BREAK;
-	if (!is_switch) drop_pot_floor(g, tx * TILE + 8, ty * TILE + 8, lower);
-}
-
-static void break_pot(Game *g, int tx, int ty) { break_pot_floor(g, tx, ty, g->p.lower_floor); }
-
-static bool rod_transform(Game *g, const Arrow *a)
-{
-	for (int i = 0; i < MAX_ENEMIES; i++) {
-		Enemy *e = &g->enemies[i];
-		if (!e->alive || e->lower != a->lower || e->energy <= 0.05f || ((e->type >= EN_CANNON && e->type <= EN_SPIKEBLOCK) || e->type == EN_ROLLING_SPIKE || e->type == EN_KYAMERON_EMITTER) || !mask_overlap_rect(enemy_mask(e), e->x, e->y - e->z, a->x - 2, a->y - 2, a->x + 2, a->y + 2)) continue;
-		int free_pickups = 0; for (int j = 0; j < normal_pickup_limit(g); j++) free_pickups += !g->pickups[j].alive;
-		if (free_pickups < (e->held != DROP_NONE && e->held != HELD_OBJECTIVE_KEY ? 1 : 0) + (a->rod_index == 3 ? 0 : 1)) return false;
-		Bomb *bomb = NULL;
-		if (a->rod_index == 3) { for (int j = 0; j < MAX_BOMBS && !bomb; j++) if (!g->bombs[j].alive) bomb = &g->bombs[j]; if (!bomb) return false; }
-		const float x = e->x, y = e->y; const int held = e->held;
-		enemy_restore_stolen(g, e); game_enemy_defeated(g, e); e->alive = false;
-		if (held != DROP_NONE) game_drop_item_floor(g, x, y, held, game_enemy_def(e->type)->from, a->lower);
-		if (bomb) *bomb = (Bomb){ .x = x, .y = y, .z = 8, .vz = 1.25f, .fuse = 90, .alive = true, .lower = a->lower };
-		else spawn_pickup_floor(g, x, y, a->rod_index == 4 ? PICK_HEART : PICK_RUPEE, a->rod_index == 4 ? HP_HEART : game_irand(g, 1, 5), a->lower);
-		return true;
-	}
-	return false;
-}
-
-static void update_arrows(Game *g)
-{
-	for (int i = 0; i < MAX_ARROWS; i++) {
-		Arrow *a = &g->arrows[i];
-		if (!a->alive) continue;
-		a->x += a->vx; a->y += a->vy;
-		cut_bushes_in(g, a->x - 2, a->y - 2, a->x + 2, a->y + 2);
-		int tx = (int)floorf(a->x / TILE), ty = (int)floorf(a->y / TILE);
-		if (--a->life <= 0 || tx < 1 || ty < 1 || tx >= COLS - 1 || ty >= ROWS - 1) { a->alive = false; continue; }
-		uint8_t t = g->tiles[ty][tx];
-		const bool aims_at_target = !g->outside && g->relief.target && a->lower == g->relief.target_lower && !a->fire && a->vx == 0 && a->vy < 0 &&
-		    a->x >= g->relief.target_x && a->x < g->relief.target_x + 10;
-		if (aims_at_target && a->y - 2 < g->relief.target_y + 10 && a->y - a->vy - 2 >= g->relief.target_y) {
-			g->relief.target = false;
-			reveal_switch_chest(g);
-			a->alive = false;
-			continue;
-		}
-		if (t == TILE_CRYSTAL && prop_floor(g, tx, ty) == a->lower) { crystal_toggle(g); a->alive = false; continue; }
-		if (t == 5 && prop_floor(g, tx, ty) == a->lower) break_pot_floor(g, tx, ty, a->lower);
-		if (t == 6 && a->fire && a->rod_index == 2 && prop_floor(g, tx, ty) == a->lower) torch_light_up(g, tx, ty); /* oRodBeam lights an oTorch */
-		/* The monument's bottom row does not block shots in the original. */
-		const bool through_base = aims_at_target && t == TILE_MONUMENT && a->y >= g->relief.target_y + 10 && a->y < g->relief.target_y + 24;
-		if (!through_base && projectile_wall_floor(g, a->x, a->y, a->lower)) { a->alive = false; continue; }
-		if (a->fire && a->rod_index >= 3) { if (rod_transform(g, a)) a->alive = false; continue; }
-		const int wclass = !a->fire ? WC_ARROW : a->rod_index == 0 ? WC_STONE : a->rod_index == 1 ? WC_ICE : WC_FIRE;
-		if (enemies_hit_rect(g, wclass, a->x - a->vx, a->y - a->vy, a->x - 2, a->y - 2, a->x + 2, a->y + 2, a->lower)) a->alive = false;
-		else if (g->boss.alive && a->lower == game_floor_at(g, ROOM_W / 2, ROOM_H / 2) && boss_hit_rect(g, wclass, a->x - 2, a->y - 2, a->x + 2, a->y + 2)) a->alive = false;
-	}
-}
-
-void game_beam_parts(const Beam *b, float xs[4], float ys[4])
-{
-	static const int START[4] = { 0, 180, 90, 90 }; /* RotAngle of oSwordBeam_Effect for up, down, left and right; right turns the other way */
-	const int angle = (((START[b->dir] + b->t * 45 * (b->dir == DIR_RIGHT ? -1 : 1)) % 360) + 360) % 360;
-	for (int i = 0; i < 4; i++) {
-		const float a = (float)(angle + 15 * i) * 3.14159265f / 180.0f;
-		xs[i] = b->x + 16 * cosf(a);
-		ys[i] = b->y - 16 * sinf(a);
-	}
-}
-
-int game_beam_colour(const Beam *b) { return (b->t / BEAM_COLOUR_TICKS) & 1; }
-
-int game_beam_hit_frame(const BeamHit *h) { return h->t * 24 / 60; }
-
-/* Link.gml UpdateState(12): a swing with the master sword and every heart full sends a beam, one at a time. */
-static void beam_launch(Game *g)
-{
-	const Player *p = &g->p;
-	if (g->beam.alive || p->sword < BEAM_SWORD || p->hp < p->maxhp) return;
-	g->beam = (Beam){ p->x, p->y + LINK_ORIGIN_Y - 6, (float)DX[p->dir] * BEAM_SPEED, (float)DY[p->dir] * BEAM_SPEED, p->dir, 0, -1, true, p->lower_floor };
-}
-
-/* The beam is destroyed: oSwordBeam_Effect leaves an oSwordBeamHit where it was. */
-static void beam_end(Game *g)
-{
-	Beam *b = &g->beam;
-	if (!b->alive) return;
-	for (int i = 0; i < BEAM_HITS; i++)
-		if (!g->beam_hit[i].alive) { g->beam_hit[i] = (BeamHit){ b->x, b->y, 0, true, b->lower }; break; }
-	b->alive = false;
-}
-
-/* The tiles of the room the beam's mask can reach. */
-static void beam_tiles(const Beam *b, int *tx0, int *ty0, int *tx1, int *ty1)
-{
-	const Mask *m = &MASK_BEAM[0];
-	*tx0 = (int)floorf((b->x + (float)m->l) / TILE); *tx1 = (int)floorf((b->x + (float)m->r + 1) / TILE);
-	*ty0 = (int)floorf((b->y + (float)m->t) / TILE); *ty1 = (int)floorf((b->y + (float)m->b + 1) / TILE);
-	if (*tx0 < 0) *tx0 = 0;
-	if (*ty0 < 0) *ty0 = 0;
-	if (*tx1 >= COLS) *tx1 = COLS - 1;
-	if (*ty1 >= ROWS) *ty1 = ROWS - 1;
-}
-
-static bool beam_meets_tile(const Beam *b, int tx, int ty)
-{
-	return mask_overlap_rect(&MASK_BEAM[0], b->x, b->y, (float)(tx * TILE), (float)(ty * TILE), (float)(tx * TILE + TILE), (float)(ty * TILE + TILE));
-}
-
-/* CheckProjectileCollision for the beam: pots and bushes break and it flies on, an oTorch lights. */
-static void beam_touch(Game *g, const Beam *b)
-{
-	if (g->outside) {
-		for (int i = 0; i < OUTSIDE_BUSH_TOTAL; i++) {
-			const OutsideBush *k = &OUTSIDE_BUSHES[i];
-			if (g->bush_alive[i] && k->cell == g->room && mask_overlap_rect(&MASK_BEAM[0], b->x, b->y, k->x, k->y, k->x + 16, k->y + 16)) cut_bush(g, i);
-		}
-		return;
-	}
-	int tx0, ty0, tx1, ty1;
-	beam_tiles(b, &tx0, &ty0, &tx1, &ty1);
-	for (int ty = ty0; ty <= ty1; ty++)
-		for (int tx = tx0; tx <= tx1; tx++) {
-			const uint8_t t = g->tiles[ty][tx];
-			if ((t != 5 && t != 6) || prop_floor(g, tx, ty) != b->lower || !beam_meets_tile(b, tx, ty)) continue;
-			if (t == 5) break_pot_floor(g, tx, ty, b->lower);
-			else torch_light_up(g, tx, ty);
-		}
-}
-
-/* The beam's mask against the walls that block a projectile; a pot has none and a hole does not block. */
-static bool beam_blocked(const Game *g, const Beam *b)
-{
-	if (g->outside) {
-		const Box a = { 0, 0, 0, 0, &MASK_BEAM[0], b->x, b->y };
-		return outside_solid(g, g->room, &a, false);
-	}
-	int tx0, ty0, tx1, ty1;
-	beam_tiles(b, &tx0, &ty0, &tx1, &ty1);
-	for (int ty = ty0; ty <= ty1; ty++)
-		for (int tx = tx0; tx <= tx1; tx++)
-			if (beam_meets_tile(b, tx, ty)) {
-				for (int dy = 4; dy < TILE; dy += 8) for (int dx = 4; dx < TILE; dx += 8) {
-					const float x = tx * TILE + dx, y = ty * TILE + dy;
-					if (g->tiles[ty][tx] == 5 && prop_floor(g, tx, ty) == b->lower) continue;
-					if (mask_overlap_rect(&MASK_BEAM[0], b->x, b->y, x - 4, y - 4, x + 4, y + 4) &&
-					    projectile_wall_floor(g, x, y, b->lower)) return true;
-				}
-			}
-	return false;
-}
-
-/* oSwordBeam: 4.5 pixels a tick. From its fifth tick it hurts what its mask touches (weapon class 8) and the first wall stops it two ticks later. */
-static void update_beam(Game *g)
-{
-	for (int i = 0; i < BEAM_HITS; i++)
-		if (g->beam_hit[i].alive && ++g->beam_hit[i].t >= BEAM_HIT_TICKS) g->beam_hit[i].alive = false;
-	Beam *b = &g->beam;
-	if (!b->alive) return;
-	b->t++;
-	if (b->t % BEAM_SOUND_TICKS == 1) g->events |= EV_BEAM;
-	const bool collided = b->wall > 0 && --b->wall == 0;
-	b->x += b->vx; b->y += b->vy;
-	/* OutsideRoomDestroy keeps 20 pixels in the room; outside, where a screen is a window on a larger room, OutsideCameraDestroy's 16 beyond the screen */
-	if (b->x < 20 || b->x > ROOM_W - 21 || b->y < (g->outside ? -16 : 20) || b->y > (g->outside ? ROOM_H + 16 : ROOM_H - 21)) { beam_end(g); return; }
-	if (b->t >= BEAM_ARM_TICKS) {
-		beam_touch(g, b);
-		const bool struck = enemies_hit_mask(g, WC_SPIN, &MASK_BEAM[0], b->x, b->y, b->lower);
-		if ((b->lower == game_floor_at(g, ROOM_W / 2, ROOM_H / 2) && boss_hit_mask(g, WC_SPIN, &MASK_BEAM[0], b->x, b->y)) || struck) { beam_end(g); return; }
-		if (b->wall < 0 && beam_blocked(g, b)) b->wall = BEAM_WALL_TICKS;
-	}
-	if (collided) beam_end(g);
-}
-
-/* The hookshot flies out, then either drags the player to a wall or reels back with whatever it caught. */
-static void update_hook(Game *g)
-{
-	Hook *h = &g->hook;
-	Player *p = &g->p;
-	if (h->mode == HOOK_IDLE) return;
-	if (h->lower != p->lower_floor) { h->mode = HOOK_IDLE; return; }
-	const float speed = 5;
-	if (h->mode == HOOK_OUT) {
-		h->x += DX[h->dir] * speed; h->y += DY[h->dir] * speed;
-		h->len += (int)speed;
-		cut_bushes_in(g, h->x - 3, h->y - 3, h->x + 3, h->y + 3);
-		int tx = (int)floorf(h->x / TILE), ty = (int)floorf(h->y / TILE);
-		if (tx < 1 || ty < 1 || tx >= COLS - 1 || ty >= ROWS - 1) h->mode = h->len > 16 ? HOOK_BACK : HOOK_IDLE;
-		else if (projectile_wall_floor(g, h->x, h->y, h->lower)) h->mode = g->tiles[ty][tx] == 5 ? HOOK_BACK : HOOK_PULL;
-		else if (h->len >= HOOK_RANGE) h->mode = HOOK_BACK;
-		if (enemies_hit_circle(g, WC_HOOKSHOT, h->x, h->y, 8, h->lower)) h->mode = HOOK_BACK;
-	} else if (h->mode == HOOK_BACK) {
-		float len = dist(p->x, p->y, h->x, h->y);
-		if (len < 9) { h->mode = HOOK_IDLE; return; }
-		h->x += (p->x - h->x) / len * 6; h->y += (p->y - h->y) / len * 6;
-		cut_bushes_in(g, h->x - 3, h->y - 3, h->x + 3, h->y + 3);
-	} else {
-		float ox = p->x, oy = p->y;
-		move_player(g, p, DX[h->dir] * 4.0f, DY[h->dir] * 4.0f);
-		if (dist(p->x, p->y, h->x, h->y) < 14 || (p->x == ox && p->y == oy)) h->mode = HOOK_IDLE;
-	}
-	if (h->mode == HOOK_OUT || h->mode == HOOK_BACK)
-		for (int i = 0; i < MAX_PICKUPS; i++) {
-			Pickup *k = &g->pickups[i];
-			if (!k->alive || k->lower != h->lower || k->kind == PICK_CONTAINER || dist(k->x, k->y, h->x, h->y) > 11) continue;
-			k->x = h->x; k->y = h->y;
-			h->mode = HOOK_BACK;
-		}
-}
-
-/* Standing in a fairy room's light restores hearts and magic. */
-static void update_fairy(Game *g)
-{
-	Player *p = &g->p;
-	if (game_room_kind(g) != ROOM_SECRET_FAIRY || p->lower_floor != game_floor_at(g, ROOM_W / 2, ROOM_H / 2) || dist(p->x, p->y, ROOM_W / 2, ROOM_H / 2) > 40) { g->fairy_timer = 0; return; }
-	if (g->fairy_timer++ % 15 != 0) return;
-	const bool hearts = can_heal(g), magic = (rod_mask(p) || (p->quest.items & (VQ_POWDER | VQ_MEDALLION))) &&
-	    p->magic < MAX_MAGIC && !game_cursed(g, CE_MAGIC);
-	if (!hearts && !magic) return;
-	if (hearts) heal(g, HP_HEART / 2, false);
-	if (magic) add_magic(g, 4);
-	say(g, GOT_FAIRY, 40);
-	g->events |= EV_HEART;
-}
-
-/* oFireIceTower emits the original seven 9x9 patterns five ticks apart. */
-static void update_orb_waves(Game *g)
-{
-	for (int i = 0; i < MAX_ORB_WAVES; i++) {
-		OrbWave *w = &g->orb_waves[i]; if (!w->alive) continue;
-		if (w->age < 0) { w->age++; continue; } /* the source controller has alarm[0] = 1 */
-		for (int phase = 0; phase < 7; phase++) {
-			const int age = w->age - phase * 5;
-			if (age < 0 || age >= 30) continue; /* 10 frames at 20 fps, at 60 ticks/s */
-			for (int y = 0; y < 9; y++) for (int x = 0; x < 9; x++) {
-				if (!(ORB_PATTERN[phase][y] & (1u << x))) continue;
-				float px = w->x + (x - 4) * 16, py = w->y + (y - 4) * 16;
-				/* sFireTower: origin (8,48), axis-aligned 16x48 mask. */
-				enemies_hit_rect(g, w->kind == 1 ? WC_FIRE : WC_ICE, px, py, px - 8, py - 48, px + 8, py, w->lower);
-				if (g->outside) continue;
-				int left = (int)floorf((px - 32) / TILE), right = (int)floorf((px + 32) / TILE);
-				int top = (int)floorf((py - 48) / TILE), bottom = (int)floorf((py + 32) / TILE);
-				if (left < 0) left = 0;
-				if (right >= COLS) right = COLS - 1;
-				if (top < 0) top = 0;
-				if (bottom >= ROWS) bottom = ROWS - 1;
-				for (int ty = top; ty <= bottom; ty++) for (int tx = left; tx <= right; tx++) {
-					int tile = g->tiles[ty][tx];
-					if ((tile == 5 || tile == 6) && prop_floor(g, tx, ty) != w->lower) continue;
-					if (w->kind == 1 && tile == 6 && px - 8 < (tx + 1) * TILE && px + 8 > tx * TILE && py - 48 < (ty + 1) * TILE && py > ty * TILE) torch_light_up(g, tx, ty);
-					if (tile == 5 && mask_overlap_circle(&MASK_POT[0], tx * TILE + 8, ty * TILE + 12, px, py, 16)) break_pot_floor(g, tx, ty, w->lower);
-				}
-			}
-		}
-		if (++w->age >= 73) w->alive = false;
-	}
-}
-
-/* The thrown pot flies at 4 pixels a tick on a short arc (oPickupObj: z 18, vz 0.5, g -0.1) and breaks on a wall, an enemy or the floor. */
-static void update_thrown(Game *g)
-{
-	Thrown *t = &g->thrown;
-	if (!t->alive) return;
-	t->x += DX[t->dir] * 4.0f; t->y += DY[t->dir] * 4.0f;
-	t->z += t->vz; t->vz -= 0.1f;
-	bool broke = t->z <= 0 || projectile_wall_floor(g, t->x, t->y, t->lower);
-	if (!broke && t->orb) {
-		for (int i = 0; i < MAX_ENEMIES && !broke; i++) {
-			const Enemy *e = &g->enemies[i];
-			if (e->alive && e->lower == t->lower && e->energy > 0.05f && mask_overlap_rect(enemy_mask(e), e->x, e->y - e->z, t->x - 4, t->y - 4, t->x + 4, t->y + 4)) broke = true;
-		}
-	} else if (!broke && (enemies_hit_rect(g, WC_POT, t->x - DX[t->dir] * 4.0f, t->y - DY[t->dir] * 4.0f, t->x - 4, t->y - 4, t->x + 4, t->y + 4, t->lower) ||
-	                         (t->lower == game_floor_at(g, ROOM_W / 2, ROOM_H / 2) && boss_hit_rect(g, WC_POT, t->x - 4, t->y - 4, t->x + 4, t->y + 4)))) broke = true;
-	if (!broke) return;
-	t->alive = false;
-	g->events |= EV_BREAK;
-	if (t->orb == 3) {
-		spawn_pickup_floor(g, t->x - 4, t->y, PICK_FAIRY, 0, t->lower);
-		spawn_pickup_floor(g, t->x + 4, t->y, PICK_FAIRY, 0, t->lower);
-	} else if (t->orb) {
-		for (int i = 0; i < MAX_ORB_WAVES; i++) if (!g->orb_waves[i].alive) {
-			g->orb_waves[i] = (OrbWave){ .x = t->x, .y = t->y - 5, .age = -1, .kind = t->orb, .alive = true, .lower = t->lower }; break;
-		}
-	} else if (t->pot_drop != DROP_NONE) game_drop_item_floor(g, t->x, t->y, t->pot_drop, 0, t->lower);
-	else drop_pot_floor(g, t->x, t->y, t->lower);
-}
+#include "projectiles.inc"
 
 #define ENTRANCE_TEXT "Where are you going? The action is the other way!"
 /* sFrog: 18 x 17 with its origin at (9, 14); oNPC's mask is the whole image, and the Frog's own wall is among OUTSIDE_WALLS. */
@@ -7888,7 +5466,7 @@ static void powder_step(Game *g)
 		}
 	}
 	if (!g->powder_hit && g->powder_tick >= 25)
-		for (int i = 0; i < MAX_ENEMIES; i++) {
+		for (int i = 0; i < MAX_ACTORS; i++) {
 			Enemy *e = &g->enemies[i];
 			if (!e->alive || e->lower != g->powder_lower ||
 			    !mask_overlap_rect(enemy_mask(e), e->x, e->y - e->z, l, t, r, b)) continue;
@@ -7908,7 +5486,7 @@ static void powder_step(Game *g)
 			} else {
 				const uint8_t id = e->spawn_id;
 				enemy_spawn(g, e, EN_RAT, ex, ey - 4, held);
-				e->spawn_id = id; e->lower = lower;
+				e->spawn_id = id; e->origin_cell = g->cy*DUN_GRID+g->cx+1; e->lower = lower;
 			}
 			break;
 		}
@@ -7944,7 +5522,7 @@ static void medallion_step(Game *g)
 			if (g->tiles[y][tx] == 6 && prop_floor(g, tx, y) == f->lower) torch_light_up(g, tx, y);
 	}
 	if (tick < 150 + 19 * 8) return;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (e->alive) enemy_weapon_hit(g, e, WC_FIRE, e->x, e->y);
 	}
@@ -7972,7 +5550,13 @@ void game_step(Game *g, const Input *in)
 		} else if (g->death_tick < DEATH_MENU_TICK) g->death_tick++;
 		return;
 	}
-	g->play_ticks++;
+	if(!g->outside && g->level>0){
+  if(p->x<0 && dungeon_same_room(&g->dun,g->cx,g->cy,SIDE_LEFT))room_rebase(g,SIDE_LEFT);
+  else if(p->x>=ROOM_W && dungeon_same_room(&g->dun,g->cx,g->cy,SIDE_RIGHT))room_rebase(g,SIDE_RIGHT);
+  if(p->y<0 && dungeon_same_room(&g->dun,g->cx,g->cy,SIDE_TOP))room_rebase(g,SIDE_TOP);
+  else if(p->y>=ROOM_H && dungeon_same_room(&g->dun,g->cx,g->cy,SIDE_BOTTOM))room_rebase(g,SIDE_BOTTOM);
+ }
+ g->play_ticks++;
 	if (g->stair_arrival) g->stair_arrival--;
 	if (g->zora_tick > 1 && !g->gem_trade_active && !g->dlg.active) g->zora_tick--;
 	else if (g->zora_tick == 1) { g->zora_tick = 0; g->zora_reward = (Reward){0}; }
@@ -8120,6 +5704,7 @@ void game_step(Game *g, const Input *in)
 		if (--g->win_timer == 0) g->won = true;
 		return;
 	}
+	room_geometry_store(g);
 	push_switch_step(g);
 	if (interior_stair_step(g, in)) return;
 	const bool sword_out = p->sword_mode != SM_NONE;
@@ -8134,9 +5719,14 @@ void game_step(Game *g, const Input *in)
 	bool busy = g->hook.mode != HOOK_IDLE || p->state != PS_FREE || sword_out;
 	/* Holding A runs (2 px a tick); carrying a pot slows to 1.25; walking is 1.5. */
 	const float speed = p->carry ? 1.25f : (in->down & IN_ACTION) ? 2.0f : 1.5f;
+	bool door_guided=false;
 	if (!p->swing && !busy) {
-		if (!g->outside && g->level > 0 && !g->auto_t && start_scroll(g, vx, vy)) return;
-		if (move_player(g, p, vx * speed, vy * speed)) { p->anim++; p->push = 0; }
+		if (!g->outside && g->level > 0 && !g->auto_t) {
+			const ScrollResult result=start_scroll(g,vx,vy,true);
+			if(result==SCROLL_TRANSITION)return;
+			door_guided=result==SCROLL_GUIDED;
+		}
+		if (door_guided || move_player(g, p, vx * speed, vy * speed)) { p->anim++; p->push = 0; }
 		else if ((vx != 0) != (vy != 0) && !p->carry) {
 			p->push++;
 			push_switch_start(g, vx < 0 ? DIR_LEFT : vx > 0 ? DIR_RIGHT : vy < 0 ? DIR_UP : DIR_DOWN);
@@ -8210,7 +5800,7 @@ void game_step(Game *g, const Input *in)
 	const bool unlocked = g->level > 0 && (in->down & DIR_BIT[p->dir]) && (prison_unlock(g) || push_door(g)); /* the door needs a moment: Link walks through on the next push */
 
 	const bool walking = !p->swing && !busy;
-	if (!unlocked && start_scroll(g, walking ? vx : 0, walking ? vy : 0)) return;
+	if (!unlocked && !door_guided && start_scroll(g, walking ? vx : 0, walking ? vy : 0,false)==SCROLL_TRANSITION) return;
 	/* the scroll leaves Link just outside the new cell: the walk out of the door brings him in, the edge check must not send him back */
 	if (g->auto_t > 0) {}
 	else if (p->y < 4 && (p->y < 0 || g->level <= 0 || !dungeon_same_room(&g->dun, g->cx, g->cy, SIDE_TOP))) change_room(g, 0, -1);
@@ -8252,7 +5842,7 @@ void game_step(Game *g, const Input *in)
 			    prop_floor(g, x, y) == p->lower_floor &&
 			    game_sword_hits(p, &MASK_POT[0], x * TILE + 8, y * TILE + 12, false)) break_pot(g, x, y);
 	}
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (!e->alive) continue;
 		if (e->lower == p->lower_floor && game_sword_hits(p, enemy_mask(e), e->x, e->y - e->z, true) && enemy_weapon_hit(g, e, game_sword_class(p), p->x, p->y)) beam_end(g); /* oSword: a blow that lands destroys the beam */
@@ -8270,6 +5860,8 @@ void game_step(Game *g, const Input *in)
 	update_arrows(g);
 	update_beam(g);
 	update_hook(g);
+ if(p->x<0)change_room(g,-1,0);else if(p->x>=ROOM_W)change_room(g,1,0);
+ if(p->y<0)change_room(g,0,-1);else if(p->y>=ROOM_H)change_room(g,0,1);
 	update_thrown(g);
 	update_orb_waves(g);
 	update_fairy(g);
@@ -8376,15 +5968,11 @@ static void give_bonus(Game *g)
 		break;
 	}
 	case BONUS_ORBS: {
-		p->orbs[0] = clampi(p->orbs[0] + 10, MAX_LOOT); p->orb_kind = 0;
-		int cell = inventory_find_slot(p->inventory, p->bag, p->extra_start_slots, false, 33, 0, 3);
-		if (cell >= 0) consumable_add(p, cell, 33, 0, 10);
+		if (game_inventory_add_stock(p, game_slot_cap(g), 33, 0, 10)) p->orb_kind = 0;
 		break;
 	}
 	case BONUS_POTION: {
-		p->antidotes = clampi(p->antidotes + 1, MAX_POTIONS);
-		int cell = consumable_slot(p, 36, 3);
-		if (cell >= 0) consumable_add(p, cell, 36, 3, 1);
+		game_inventory_add_stock(p, game_slot_cap(g), 36, 3, 1);
 		break;
 	}
 	case BONUS_BAG: if (!(g->challenges & CH_TINY_INVENTORY)) p->extra_start_slots = true; break;
@@ -8408,6 +5996,7 @@ void game_begin_setup(Game *g, const Setup *s, uint32_t seed)
 	g->p = (Player){ .dir = DIR_UP, .hp = hp, .maxhp = hp };
 	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) g->p.inventory[i] = (InventorySlot){ -1, -1, 0, 1 };
 	give_bonus(g);
+	game_inventory_import_legacy(&g->p, game_slot_cap(g));
 	game_restart_outside(g);
 }
 

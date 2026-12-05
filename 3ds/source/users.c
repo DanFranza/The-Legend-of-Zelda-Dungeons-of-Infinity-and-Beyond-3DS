@@ -1,4 +1,5 @@
 #include "users.h"
+#include "durable_file.h"
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -56,15 +57,9 @@ static bool valid(const User *u)
 	    u->bonus < BONUS_COUNT && u->challenges <= CH_ALL && u->character < CHARACTER_COUNT && setup_valid(u->opt);
 }
 
-bool users_load(Users *s, const char *path)
+static bool users_decode(Users *s,const uint8_t *raw,size_t n)
 {
-	users_init(s);
 	File f;
-	FILE *in = fopen(path, "rb");
-	if (!in) return false;
-	uint8_t raw[MAX_FILE + 1];
-	const size_t n = fread(raw, 1, sizeof raw, in);
-	fclose(in);
 	memset(&f, 0, sizeof f);
 	uint32_t magic = 0, version = 0;
 	if (n >= 8) { memcpy(&magic, raw, 4); memcpy(&version, raw + 4, 4); }
@@ -118,8 +113,19 @@ bool users_load(Users *s, const char *path)
 		if (!valid(&f.users.u[i])) return false;
 		for (int k = 0; k < GS_COUNT; k++) if (f.users.u[i].stats[k] > 999999999u) return false;
 	}
-	*s = f.users;
+	if(s)*s = f.users;
 	return true;
+}
+
+static bool users_blob(const void *data,size_t size,void *context)
+{
+	(void)context;return users_decode(NULL,data,size);
+}
+bool users_load(Users *s,const char *path)
+{
+	users_init(s);
+	uint8_t raw[MAX_FILE+1];size_t n;
+	return durable_read(path,raw,sizeof raw,&n,users_blob,NULL) && users_decode(s,raw,n);
 }
 
 void users_setup(const User *u, Setup *out)
@@ -135,14 +141,7 @@ bool users_save(const Users *s, const char *path)
 	memset(&f, 0, sizeof f);
 	f.magic = MAGIC; f.version = VERSION; f.users = *s;
 	f.sum = checksum(&f, offsetof(File, sum));
-	char tmp[256];
-	if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return false;
-	FILE *out = fopen(tmp, "wb");
-	if (!out) return false;
-	bool ok = fwrite(&f, sizeof f, 1, out) == 1;
-	ok = fclose(out) == 0 && ok;
-	if (!ok || rename(tmp, path) != 0) { remove(tmp); return false; }
-	return true;
+	return durable_write(path,&f,sizeof f,users_blob,NULL);
 }
 
 static bool set_name(User *u, const char *name)

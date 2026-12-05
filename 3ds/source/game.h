@@ -47,6 +47,7 @@ enum { LOOTED_KINSTONE_FUSED = 4, LOOTED_KINSTONE_LEFT = 8, LOOTED_KINSTONE_RIGH
 #define ROWS (ROOM_H / TILE)
 #define ENEMIES_BASE 8 /* the most enemies a room holds; the Enemies option allows up to four times as many */
 #define MAX_ENEMIES (ENEMIES_BASE * 4)
+#define MAX_ACTORS (MAX_ENEMIES * 4) /* four cells share one live room population */
 #define MAX_PICKUPS 32
 #define SECRET_ROOM_SLOTS 25 /* the full 5 by 5 rupee pattern */
 #define SECRET_KINSTONE_SITES 4
@@ -213,6 +214,7 @@ typedef struct {
 	bool stolen_unit; /* a single unit was removed from the reserved slot and stock */
 	int held; /* DROP_* or HELD_KEY the enemy carries, or DROP_NONE */
 	bool lower;
+	uint8_t origin_cell; /* source cell + 1 for persistent defeat state */
 	uint8_t spawn_id; /* 1-based slot in the original population of this screen */
 } Enemy;
 /* EnemyDataInit: how tough an enemy is, how hard it hits, whether it can carry the level's key (SpecialItem) or a drop (Item),
@@ -397,6 +399,9 @@ typedef struct {
 	uint32_t rng;
 } PrisonJail;
 
+typedef struct {int8_t x,y,color;} KinstoneSite;
+#include "room_state.h"
+
 typedef struct {
 	uint8_t tiles[ROWS][COLS]; /* 0 floor, 1 wall, 2 stairs, 3 warp pad, 4 obstacle, 5 pot, 6 torch, 7 chest, 8 locked door, 9 sealed stairs, 10 Zora pond, 11 Save Tent, 12 water, 13 spikes, 14 hole */
 	Transition trans;
@@ -410,12 +415,13 @@ typedef struct {
 	bool stair_origin; /* restore this floor if the flight becomes blocked */
 	float stair_end;
 	int auto_t; /* ticks Link still walks on by himself after a scroll */
-	Enemy enemies[MAX_ENEMIES];
+	Enemy enemies[MAX_ACTORS];
 	EnemyRoster enemy_roster[CELLS];
 	uint16_t death_tick;
 	bool reviving, swordless, sword_left;
 	uint32_t prisoner_fortunes; /* profile-wide set of fortunes already read */
 	Pickup pickups[MAX_PICKUPS];
+ uint8_t pickup_origin[MAX_PICKUPS]; /* progression source cell + 1, independent of world position */
 	Bomb bombs[MAX_BOMBS];
 	Boomerang boomerang;
 	Shot shots[MAX_SHOTS];
@@ -502,7 +508,7 @@ typedef struct {
 	int kinstone_x, kinstone_y, kinstone_color, kinstone_timer;
 	bool kinstone_offer, soda_offer;
 	uint16_t kinstone_taken[CELLS]; /* three bits per source site: fused, left chest, right chest */
-	struct { int8_t x, y, color; } kinstone_sites[SECRET_KINSTONE_SITES];
+	KinstoneSite kinstone_sites[SECRET_KINSTONE_SITES];
 	int nkinstone_sites, kinstone_active;
 	bool kinstone_lower;
 	float fall_x, fall_y; int fall_timer; bool fall_valid, fall_lower;
@@ -549,11 +555,19 @@ typedef struct {
 	uint8_t torch_on[DUN_GRID * DUN_GRID][ROWS * COLS / 8];
 	uint8_t wlight[4]; /* the wall light on each side: WL_NONE, WL_OFF or WL_LIT */
 	Flicker flick[1 + LIGHT_FLICKERS]; /* 0 is Link's lamp, the others the torches' */
+	bool room_invalid; /* failed final geometry validation: never enter silently */
+	RoomRuntime room_runtime; /* transient; never serialized */
 } Game;
 
 /* Build a neighbouring cell of the same room for display/collision queries.
    All mutations, including RNG and exploration, stay in the supplied copy. */
 bool game_view_cell(const Game *g, int cx, int cy, Game *view);
+void game_scene_copy(Game *dst,const Game *src);
+void game_scene_actors(const Game *g,Game *view);
+void game_scene_shift(Game *g,float dx,float dy,bool player);
+void game_room_bounds(const Game *g,float *l,float *t,float *r,float *b);
+bool game_room_contains(const Game *g,float x,float y,float inset);
+bool game_finalize_routes(Game *g);
 
 enum {
 	EV_SWORD = 1 << 0, EV_HIT = 1 << 1, EV_KILL = 1 << 2, EV_HURT = 1 << 3, EV_RUPEE = 1 << 4, EV_BREAK = 1 << 5,
@@ -720,6 +734,10 @@ void game_inventory_compact(Game *g);
 void game_inventory_sync_gems(Player *p);
 bool game_inventory_add_coupon(Player *p, int cap, int variant);
 bool game_inventory_add_treasure(Player *p, int cap, int cls, int variant, int amount);
+/* Award stock atomically: a failed award changes neither cells nor counters. */
+bool game_inventory_add_stock(Player *p, int cap, int cls, int variant, int amount);
+/* Materialize legacy possessions without duplicating enabled or stolen cells. */
+bool game_inventory_import_legacy(Player *p, int cap);
 /* Accepts one unique quest item; powder requires a free usable slot. */
 bool game_quest_receive(Game *g, uint32_t item);
 /* Trades against the player inventory, preserving the offered item on cancellation or lack of space. */

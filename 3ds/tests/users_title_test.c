@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include "raw_file_fixture.h"
 #include "front_sprites.h"
 #include "title.h"
 #include "users.h"
@@ -77,6 +78,9 @@ static void users_tests(void)
 	CHECK(users_save(&s, path) && users_load(&back, path));
 	CHECK(back.u[0].used && !strcmp(back.u[0].name, "Zelda") && back.u[0].stats[GS_KILLS] == 20 && back.u[0].best_ms == 100500);
 	CHECK(back.u[0].bonus == BONUS_ORBS && back.u[0].challenges == (CH_TOUGH | CH_DARK) && !back.u[1].used && !strcmp(back.u[2].name, "New"));
+	fixture_damage_mirror(path);
+	CHECK(users_load(&back,path) && durable_last_recovered() && !strcmp(back.u[0].name,"Zelda"));
+	CHECK(users_save(&s,path));
 	FILE *f = fopen(path, "r+b");
 	fseek(f, 20, SEEK_SET); fputc(0x55, f); fclose(f);
 	CHECK(!users_load(&back, path) && !back.u[0].used && !back.u[2].used);
@@ -93,9 +97,9 @@ static void users_tests(void)
 	users_setup(&back.u[0], &setup);
 	CHECK(setup.character == 6 && setup.opt[GO_ENEMIES] == 3 && setup.challenges == (CH_TOUGH | CH_DARK) && setup.bonus == BONUS_ORBS);
 	s.u[0].opt[GO_NO_MAP] = 2;
-	CHECK(users_save(&s, path) && !users_load(&back, path));
+	CHECK(!users_save(&s, path));
 	s.u[0].opt[GO_NO_MAP] = 0; s.u[0].character = CHARACTER_COUNT;
-	CHECK(users_save(&s, path) && !users_load(&back, path));
+	CHECK(!users_save(&s, path));
 	s.u[0].character = 6;
 
 	/* a version 1 file, from before the character and the graded challenges, loads with Link and Hero's Path */
@@ -142,7 +146,7 @@ static void users_tests(void)
 	CHECK(users_save(&s, path) && users_load(&back, path) && back.u[0].hud_off == 1 && back.u[2].hud_off == 0);
 	CHECK(back.u[0].prisoner_fortunes == s.u[0].prisoner_fortunes && back.u[2].prisoner_fortunes == 0);
 	s.u[0].hud_off = 2;
-	CHECK(users_save(&s, path) && !users_load(&back, path));
+	CHECK(!users_save(&s, path));
 	s.u[0].hud_off = 0;
 	CHECK(users_register(&s, 0, "Fresh") && s.u[0].hud_off == 0 && s.u[0].prisoner_fortunes == 0);
 

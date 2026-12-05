@@ -432,3 +432,15 @@ static bool cell_routes(Game *g,bool repair)
 
 bool game_routes_valid(Game *g){return cell_routes(g,false);}
 bool game_repair_routes(Game *g){return cell_routes(g,true);}
+
+/* A failed repair is a generation failure, never an accepted scene. The
+   caller can try another compatible source model; this routine deliberately
+   does not flatten walls, replace stairs or bypass a progression gate. */
+bool game_finalize_routes(Game *g)
+{
+	for(int attempt=0;attempt<3;attempt++){
+		if(cell_routes(g,false))return true;
+		if(cell_routes(g,true) && cell_routes(g,false))return true;
+	}
+	return cell_routes(g,false);
+}

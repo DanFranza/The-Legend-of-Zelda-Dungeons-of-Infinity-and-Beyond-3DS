@@ -1,4 +1,5 @@
 #include "save.h"
+#include "durable_file.h"
 #include "prison_data.h"
 #include <stddef.h>
 #include "rooms.h"
@@ -94,6 +95,106 @@ static bool backup_old_save(const char *path)
 	return true;
 }
 
+static bool valid_record(const Record *r)
+{
+	if (r->njails>MAX_PRISON_JAILS ||
+	    (r->njails && (r->level!=3 || (r->flags&(FLAG_TENT|FLAG_OUTSIDE))))) return false;
+	for(int i=0;i<r->njails;i++){
+		const PrisonJail *j=&r->jails[i];
+		if(j->cell>=CELLS || j->type>2 || j->opened>1 || j->lower>1 || j->frame>2 || j->unlock_ticks>6 ||
+		    (!j->type && (j->id>=14 || j->frame>=PRISON_SPRITE[j->id].frames)) || (j->type && j->id!=255) || j->timer<0 || j->timer>160 ||
+		    (j->dir!=-1 && j->dir!=1) || !j->rng ||
+		    !(j->walk_x>=32 && j->walk_x<=j->rect.w-32) || !(j->image>=0 && j->image<3))return false;
+	}
+	for (int i = 0; i < MAX_GROUND_REWARDS; i++)
+		if (!game_ground_reward_valid(r->ground_rewards[i]) ||
+		    (r->ground_rewards[i].item.amount && (r->level < 1 || (r->flags & FLAG_TENT)))) return false;
+	for (int i = 0; i < REWARD_CLASSES; i++) if (r->reward_limit[i] > 24) return false;
+	for (int i = 0; i < CELLS; i++)
+		for (int j = 0; j < SHOP_ITEMS; j++)
+			if (!game_shop_offer_valid(r->stock[i][j])) return false;
+	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
+		const InventorySlot *s = &r->inventory[i];
+		if (s->item_class < -1 || s->item_class >= 49 || s->item_index < -1 || s->item_index > 255 || s->amount < 0 || s->amount > 99 || (s->enabled != 0 && s->enabled != 1)) return false;
+		if (s->item_class == 35 && (s->item_index < 0 || s->item_index >= SODA_FLAVORS || !s->amount)) return false;
+		if (s->item_class == 48 && (s->item_index < 0 || s->item_index >= COUPON_TYPES || !s->amount)) return false;
+		if (s->item_class == 7 && (s->item_index < 0 || s->item_index > 1)) return false;
+		if (s->item_class == 13 && (s->item_index < 0 || s->item_index >= FOOD_COUNT)) return false;
+		if ((s->item_class == -1) != (s->item_index == -1) || (s->item_class == -1 && s->amount != 0)) return false;
+	}
+	if ((r->pad[0] & ~VQ_ITEMS_MASK) || (r->pad[1] & ~VQ_SAVED_COMPLETED_MASK) || r->pad[2] > 1 ||
+	    ((r->pad[0] & VQ_LETTER) && (r->pad[1] & VQ_LETTER_DELIVERED))) return false;
+	if (r->challenges < 0 || r->challenges > CH_ALL || r->bonus < 0 || r->bonus >= BONUS_COUNT) return false;
+	if (!setup_valid(r->opt) || r->character >= CHARACTER_COUNT) return false;
+	const int max_hearts = setup_max_hearts(r->opt, (r->challenges & CH_LOW_HEALTH) != 0);
+	if (r->maxhp < HP_HEART || r->maxhp > max_hearts * HP_HEART || r->hp < 1 || r->hp > r->maxhp || r->rupees < 0 || r->rupees > MAX_RUPEES) return false;
+	if (r->sword < -1 || r->sword > 5 || (r->sword == -1) != ((r->flags & FLAG_SWORD_LEFT) != 0) ||
+	    ((r->flags & FLAG_SWORDLESS) && r->sword != -1) ||
+	    r->shield < 0 || r->shield > 4 || r->tunic < 0 || r->tunic > MAX_TUNIC || r->glove < 0 || r->glove > 3) return false;
+	if (r->x < 0 || r->x >= ROOM_W || r->y < 0 || r->y >= ROOM_H) return false;
+	if (r->level < 0 || r->level > DUN_LEVELS) return false;
+	for (int i = 0; i < CELLS; i++) {
+		const EnemyRoster *roster = &r->enemy_roster[i];
+		if (roster->count > MAX_ENEMIES || roster->initialized > 1 || roster->wall_defeated > 1 || (!roster->initialized && (roster->count || roster->defeated)) ||
+		    (roster->count < 32 && (roster->defeated >> roster->count)) ||
+		    (roster->initialized && (r->level < 1 || (r->flags & FLAG_TENT)))) return false;
+		const int wall = roster->wall.type_floor & 127;
+		if (roster->wall.rng && (wall < EN_CANNON || wall > EN_BEAMOS)) return false;
+		if (roster->wall_defeated && !roster->wall.rng) return false;
+		for (int j = 0; j < roster->count; j++)
+			if ((roster->start[j].type_floor & 127) >= EN_COUNT) return false;
+	}
+	if (r->keeper_justin_used > 1 || r->keeper_round[0] || !keepers_valid(&r->keeper_trace)) return false;
+	for (int i = 0; i < CELLS; i++) for (int j = 0; j < MAX_SHOP_SITES; j++)
+		if (r->keeper[i][j] > KEEPER_JUSTIN) return false;
+	if (r->tmpl < -1 || r->tmpl >= 64) return false;
+	for (int i = 0; i < 6; i++) if (r->seq_pos[i] < 0 || r->seq_pos[i] > 1000000) return false;
+	if (r->keys < 0 || r->keys > MAX_KEYS || r->bombs < 0 || r->bombs > MAX_BOMB_STOCK || r->sel < 0 || r->sel >= USE_COUNT) return false;
+	if (r->items & ~(uint32_t)ITEM_VALID_MASK) return false;
+	if (r->quiver < 0 || r->quiver > MAX_QUIVER || r->mp < 0 || r->mp > MAX_MAGIC || r->potions < 0 || r->potions > MAX_POTIONS) return false;
+	for (int i = 0; i < LOOT_COUNT; i++) if (r->loot[i] < 0 || r->loot[i] > MAX_LOOT) return false;
+	if ((r->rod_owned & ~63u) || r->rod_kind < 0 || r->rod_kind > 5) return false;
+	for (int i = 0; i < 6; i++) if (r->rod_charges[i] < 0 || r->rod_charges[i] > 16) return false;
+	if (r->orb_kind < 0 || r->orb_kind > 2) return false;
+	for (int i = 0; i < 3; i++) if (r->orbs[i] < 0 || r->orbs[i] > MAX_LOOT) return false;
+	if ((r->rings & ~15u) || r->ring_kind < 0 || r->ring_kind > 3) return false;
+	if (r->potion_kind < 0 || r->potion_kind > 3) return false;
+	for (int i = 0; i < 3; i++) if (r->potion_extra[i] < 0 || r->potion_extra[i] > MAX_POTIONS) return false;
+	if (r->pendants & ~((1u << PENDANT_TYPES) - 1u)) return false;
+	for (int i = 0; i < GEM_TYPES; i++) if (r->gems[i] < 0 || r->gems[i] > MAX_LOOT) return false;
+	if (r->bag < 0 || r->bag > MAX_BAG || r->antidotes < 0 || r->antidotes > MAX_POTIONS) return false;
+	for (int i = 0; i < FOOD_COUNT; i++) if (r->food[i] < 0 || r->food[i] > MAX_FOOD) return false;
+	if (r->curse_on) {
+		if (r->curse_effect < 0 || r->curse_effect >= CE_COUNT || r->curse_task < 0 || r->curse_task >= CT_COUNT) return false;
+		if (r->curse_item < -1 || r->curse_item > CI_CONTAINER || (r->curse_task == CT_COLLECT) != (r->curse_item >= 0) || r->curse_count < 1 || r->curse_count > 1000 || r->curse_drain < 0 || r->curse_drain > CURSE_DRAIN_DELAY) return false;
+		if (r->curse_last_effect < 0 || r->curse_last_effect > CE_COUNT || r->curse_last_task < 0 || r->curse_last_task > CT_COUNT || r->curse_last_item < 0 || r->curse_last_item > CI_CONTAINER + 1) return false;
+	}
+	Player owner = { .items = r->items, .potions = r->potions, .antidotes = r->antidotes };
+	memcpy(owner.potion_extra, r->potion_extra, sizeof owner.potion_extra); owner.rings = r->rings; owner.rod_owned = r->rod_owned; memcpy(owner.orbs, r->orbs, sizeof owner.orbs);
+	for (int i = 0; i < FOOD_COUNT; i++) owner.food[i] = r->food[i];
+	if (r->sel == USE_SODA || r->sel == USE_COUPON) memcpy(owner.inventory, r->inventory, sizeof owner.inventory);
+
+	if (!game_item_owned(&owner, r->sel)) return false;
+	for (int i = 0; i < CELLS; i++) if ((r->opened[i] >> 4) > 5 || ((r->opened[i] >> 4) && (r->opened[i] >> 4) < 5 && !(r->looted[i] & 2)) || ((r->looted[i] & LOOTED_KEY_RELEASED) && (r->looted[i] & LOOTED_OBJECTIVE_KEY)) || ((r->looted[i] & (LOOTED_KINSTONE_LEFT | LOOTED_KINSTONE_RIGHT)) && !(r->looted[i] & LOOTED_KINSTONE_FUSED)) || (r->sold[i] & ~(((1u << SHOP_ITEMS) - 1u) | VILLAGE_ELDER_GIFT)) || r->altar_looted[i] >= 16 || (r->secret_room_taken[i] >> SECRET_ROOM_SLOTS) ||
+	    (r->altar_looted[i] && (r->opened[i] & 0xf0) != OPENED_KEY_ALTAR)) return false;
+	for (int i = 0; i < CELLS; i++) {
+		if (r->guru_cleared[i] > 1 || ((r->key_chest_open[i / 32] & (1u << (i % 32))) && !(r->looted[i] & LOOTED_OBJECTIVE_KEY))) return false;
+		unsigned state = r->kinstone_taken[i];
+		for (int j = 0; j < SECRET_KINSTONE_SITES; j++, state >>= 3)
+			if ((state & 6u) && !(state & 1u)) return false;
+		if (state) return false;
+	}
+	return true;
+}
+static bool record_blob(const void *data,size_t size,void *context)
+{
+	(void)context;
+	if(size!=sizeof(Record))return false;
+	const Record *r=data;
+	return r->magic==MAGIC && r->version==VERSION &&
+	    r->sum==checksum(r,offsetof(Record,sum)) && valid_record(r);
+}
+
 bool save_write(const Game *g, const char *path)
 {
 	if (g->chest.tick || g->death_tick) return false;
@@ -150,7 +251,7 @@ bool save_write(const Game *g, const char *path)
 	r.curse_last_effect = g->curse.last_effect; r.curse_last_task = g->curse.last_task; r.curse_last_item = g->curse.last_item; r.curse_drain = g->curse.drain;
 	memcpy(r.inventory, g->p.inventory, sizeof r.inventory);
 	/* A save restores items held by enemies, as it already does for ammo. */
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		const Enemy *e = &g->enemies[i];
 		if (e->stolen > 0 && e->stolen_kind == STOLEN_ITEM && e->stolen_slot > 0 && e->stolen_slot <= INVENTORY_SLOT_COUNT) {
 			InventorySlot *s = &r.inventory[e->stolen_slot - 1];
@@ -167,24 +268,14 @@ bool save_write(const Game *g, const char *path)
 		}
 	}
 	r.sum = checksum(&r, offsetof(Record, sum));
-	char tmp[256];
-	if (snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return false;
-	FILE *f = fopen(tmp, "wb");
-	if (!f) return false;
-	bool ok = fwrite(&r, sizeof r, 1, f) == 1;
-	ok = fclose(f) == 0 && ok;
-	if (!ok || !backup_old_save(path) || rename(tmp, path) != 0) { remove(tmp); return false; }
-	return true;
+	if(!backup_old_save(path))return false;
+	return durable_write(path,&r,sizeof r,record_blob,NULL);
 }
 
-static bool read_record(const char *path, Record *out)
+static bool read_record(const char *path,Record *out)
 {
-	FILE *f = fopen(path, "rb");
-	if (!f) return false;
-	const bool ok = fread(out, 1, sizeof *out, f) == sizeof *out && fgetc(f) == EOF && !ferror(f);
-	fclose(f);
-	return ok && out->magic == MAGIC && out->version == VERSION &&
-	    out->sum == checksum(out, offsetof(Record, sum));
+	size_t n;
+	return durable_read(path,out,sizeof *out,&n,record_blob,NULL);
 }
 
 static void restore_extras(Game *g, const Record *r)
@@ -203,6 +294,7 @@ static void restore_extras(Game *g, const Record *r)
 	if (!(g->p.rod_owned & (1u << g->p.rod_kind)) && (g->p.items & ITEM_ROD)) g->p.rod_kind = 2;
 	for (int i = 0; i < GEM_TYPES; i++) g->p.gems[i] = r->gems[i];
 	for (int i = 0; i < FOOD_COUNT; i++) g->p.food[i] = r->food[i];
+	game_inventory_import_legacy(&g->p, game_slot_cap(g));
 	memset(&g->curse, 0, sizeof g->curse);
 	g->p.curse_atk = g->p.curse_def = 0;
 	if (!r->curse_on) return;
@@ -215,93 +307,7 @@ static void restore_extras(Game *g, const Record *r)
 bool save_read(Game *g, const char *path)
 {
 	static Record r;
-	if (!read_record(path, &r) || r.njails>MAX_PRISON_JAILS ||
-	    (r.njails && (r.level!=3 || (r.flags&(FLAG_TENT|FLAG_OUTSIDE))))) return false;
-	for(int i=0;i<r.njails;i++){
-		const PrisonJail *j=&r.jails[i];
-		if(j->cell>=CELLS || j->type>2 || j->opened>1 || j->lower>1 || j->frame>2 || j->unlock_ticks>6 ||
-		    (!j->type && (j->id>=14 || j->frame>=PRISON_SPRITE[j->id].frames)) || (j->type && j->id!=255) || j->timer<0 || j->timer>160 ||
-		    (j->dir!=-1 && j->dir!=1) || !j->rng ||
-		    !(j->walk_x>=32 && j->walk_x<=j->rect.w-32) || !(j->image>=0 && j->image<3))return false;
-	}
-	for (int i = 0; i < MAX_GROUND_REWARDS; i++)
-		if (!game_ground_reward_valid(r.ground_rewards[i]) ||
-		    (r.ground_rewards[i].item.amount && (r.level < 1 || (r.flags & FLAG_TENT)))) return false;
-	for (int i = 0; i < REWARD_CLASSES; i++) if (r.reward_limit[i] > 24) return false;
-	for (int i = 0; i < CELLS; i++)
-		for (int j = 0; j < SHOP_ITEMS; j++)
-			if (!game_shop_offer_valid(r.stock[i][j])) return false;
-	for (int i = 0; i < INVENTORY_SLOT_COUNT; i++) {
-		const InventorySlot *s = &r.inventory[i];
-		if (s->item_class < -1 || s->item_class >= 49 || s->item_index < -1 || s->item_index > 255 || s->amount < 0 || s->amount > 99 || (s->enabled != 0 && s->enabled != 1)) return false;
-		if (s->item_class == 35 && (s->item_index < 0 || s->item_index >= SODA_FLAVORS || !s->amount)) return false;
-		if (s->item_class == 48 && (s->item_index < 0 || s->item_index >= COUPON_TYPES || !s->amount)) return false;
-		if (s->item_class == 7 && (s->item_index < 0 || s->item_index > 1)) return false;
-		if (s->item_class == 13 && (s->item_index < 0 || s->item_index >= FOOD_COUNT)) return false;
-		if ((s->item_class == -1) != (s->item_index == -1) || (s->item_class == -1 && s->amount != 0)) return false;
-	}
-	if ((r.pad[0] & ~VQ_ITEMS_MASK) || (r.pad[1] & ~VQ_SAVED_COMPLETED_MASK) || r.pad[2] > 1 ||
-	    ((r.pad[0] & VQ_LETTER) && (r.pad[1] & VQ_LETTER_DELIVERED))) return false;
-	if (r.challenges < 0 || r.challenges > CH_ALL || r.bonus < 0 || r.bonus >= BONUS_COUNT) return false;
-	if (!setup_valid(r.opt) || r.character >= CHARACTER_COUNT) return false;
-	const int max_hearts = setup_max_hearts(r.opt, (r.challenges & CH_LOW_HEALTH) != 0);
-	if (r.maxhp < HP_HEART || r.maxhp > max_hearts * HP_HEART || r.hp < 1 || r.hp > r.maxhp || r.rupees < 0 || r.rupees > MAX_RUPEES) return false;
-	if (r.sword < -1 || r.sword > 5 || (r.sword == -1) != ((r.flags & FLAG_SWORD_LEFT) != 0) ||
-	    ((r.flags & FLAG_SWORDLESS) && r.sword != -1) ||
-	    r.shield < 0 || r.shield > 4 || r.tunic < 0 || r.tunic > MAX_TUNIC || r.glove < 0 || r.glove > 3) return false;
-	if (r.x < 0 || r.x >= ROOM_W || r.y < 0 || r.y >= ROOM_H) return false;
-	if (r.level < 0 || r.level > DUN_LEVELS) return false;
-	for (int i = 0; i < CELLS; i++) {
-		const EnemyRoster *roster = &r.enemy_roster[i];
-		if (roster->count > MAX_ENEMIES || roster->initialized > 1 || roster->wall_defeated > 1 || (!roster->initialized && (roster->count || roster->defeated)) ||
-		    (roster->count < 32 && (roster->defeated >> roster->count)) ||
-		    (roster->initialized && (r.level < 1 || (r.flags & FLAG_TENT)))) return false;
-		const int wall = roster->wall.type_floor & 127;
-		if (roster->wall.rng && (wall < EN_CANNON || wall > EN_BEAMOS)) return false;
-		if (roster->wall_defeated && !roster->wall.rng) return false;
-		for (int j = 0; j < roster->count; j++)
-			if ((roster->start[j].type_floor & 127) >= EN_COUNT) return false;
-	}
-	if (r.keeper_justin_used > 1 || r.keeper_round[0] || !keepers_valid(&r.keeper_trace)) return false;
-	for (int i = 0; i < CELLS; i++) for (int j = 0; j < MAX_SHOP_SITES; j++)
-		if (r.keeper[i][j] > KEEPER_JUSTIN) return false;
-	if (r.tmpl < -1 || r.tmpl >= 64) return false;
-	for (int i = 0; i < 6; i++) if (r.seq_pos[i] < 0 || r.seq_pos[i] > 1000000) return false;
-	if (r.keys < 0 || r.keys > MAX_KEYS || r.bombs < 0 || r.bombs > MAX_BOMB_STOCK || r.sel < 0 || r.sel >= USE_COUNT) return false;
-	if (r.items & ~(uint32_t)ITEM_VALID_MASK) return false;
-	if (r.quiver < 0 || r.quiver > MAX_QUIVER || r.mp < 0 || r.mp > MAX_MAGIC || r.potions < 0 || r.potions > MAX_POTIONS) return false;
-	for (int i = 0; i < LOOT_COUNT; i++) if (r.loot[i] < 0 || r.loot[i] > MAX_LOOT) return false;
-	if ((r.rod_owned & ~63u) || r.rod_kind < 0 || r.rod_kind > 5) return false;
-	for (int i = 0; i < 6; i++) if (r.rod_charges[i] < 0 || r.rod_charges[i] > 16) return false;
-	if (r.orb_kind < 0 || r.orb_kind > 2) return false;
-	for (int i = 0; i < 3; i++) if (r.orbs[i] < 0 || r.orbs[i] > MAX_LOOT) return false;
-	if ((r.rings & ~15u) || r.ring_kind < 0 || r.ring_kind > 3) return false;
-	if (r.potion_kind < 0 || r.potion_kind > 3) return false;
-	for (int i = 0; i < 3; i++) if (r.potion_extra[i] < 0 || r.potion_extra[i] > MAX_POTIONS) return false;
-	if (r.pendants & ~((1u << PENDANT_TYPES) - 1u)) return false;
-	for (int i = 0; i < GEM_TYPES; i++) if (r.gems[i] < 0 || r.gems[i] > MAX_LOOT) return false;
-	if (r.bag < 0 || r.bag > MAX_BAG || r.antidotes < 0 || r.antidotes > MAX_POTIONS) return false;
-	for (int i = 0; i < FOOD_COUNT; i++) if (r.food[i] < 0 || r.food[i] > MAX_FOOD) return false;
-	if (r.curse_on) {
-		if (r.curse_effect < 0 || r.curse_effect >= CE_COUNT || r.curse_task < 0 || r.curse_task >= CT_COUNT) return false;
-		if (r.curse_item < -1 || r.curse_item > CI_CONTAINER || (r.curse_task == CT_COLLECT) != (r.curse_item >= 0) || r.curse_count < 1 || r.curse_count > 1000 || r.curse_drain < 0 || r.curse_drain > CURSE_DRAIN_DELAY) return false;
-		if (r.curse_last_effect < 0 || r.curse_last_effect > CE_COUNT || r.curse_last_task < 0 || r.curse_last_task > CT_COUNT || r.curse_last_item < 0 || r.curse_last_item > CI_CONTAINER + 1) return false;
-	}
-	Player owner = { .items = r.items, .potions = r.potions, .antidotes = r.antidotes };
-	memcpy(owner.potion_extra, r.potion_extra, sizeof owner.potion_extra); owner.rings = r.rings; owner.rod_owned = r.rod_owned; memcpy(owner.orbs, r.orbs, sizeof owner.orbs);
-	for (int i = 0; i < FOOD_COUNT; i++) owner.food[i] = r.food[i];
-	if (r.sel == USE_SODA || r.sel == USE_COUPON) memcpy(owner.inventory, r.inventory, sizeof owner.inventory);
-
-	if (!game_item_owned(&owner, r.sel)) return false;
-	for (int i = 0; i < CELLS; i++) if ((r.opened[i] >> 4) > 5 || ((r.opened[i] >> 4) && (r.opened[i] >> 4) < 5 && !(r.looted[i] & 2)) || ((r.looted[i] & LOOTED_KEY_RELEASED) && (r.looted[i] & LOOTED_OBJECTIVE_KEY)) || ((r.looted[i] & (LOOTED_KINSTONE_LEFT | LOOTED_KINSTONE_RIGHT)) && !(r.looted[i] & LOOTED_KINSTONE_FUSED)) || (r.sold[i] & ~(((1u << SHOP_ITEMS) - 1u) | VILLAGE_ELDER_GIFT)) || r.altar_looted[i] >= 16 || (r.secret_room_taken[i] >> SECRET_ROOM_SLOTS) ||
-	    (r.altar_looted[i] && (r.opened[i] & 0xf0) != OPENED_KEY_ALTAR)) return false;
-	for (int i = 0; i < CELLS; i++) {
-		if (r.guru_cleared[i] > 1 || ((r.key_chest_open[i / 32] & (1u << (i % 32))) && !(r.looted[i] & LOOTED_OBJECTIVE_KEY))) return false;
-		unsigned state = r.kinstone_taken[i];
-		for (int j = 0; j < SECRET_KINSTONE_SITES; j++, state >>= 3)
-			if ((state & 6u) && !(state & 1u)) return false;
-		if (state) return false;
-	}
+	if(!read_record(path,&r))return false;
 	g->quest_actor = g->quest_npc = g->quest_phase = 0; g->quest_offer = false;
 	memcpy(g->reward_limit, r.reward_limit, sizeof g->reward_limit);
 	g->p.stolen_items = 0; /* temporary theft is resolved in the saved inventory */

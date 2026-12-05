@@ -1,5 +1,6 @@
 #---------------------------------------------------------------------------------
 .SUFFIXES:
+.DELETE_ON_ERROR:
 #---------------------------------------------------------------------------------
 
 ifeq ($(strip $(DEVKITARM)),)
@@ -36,7 +37,10 @@ ICON := icon.png
 #     - <libctru folder>/default_icon.png
 #---------------------------------------------------------------------------------
 TARGET		:=	doi3ds
-BUILD		:=	build
+# Diagnostic objects and output executables never replace production ones.
+PROFILE ?= $(if $(strip $(EXTRA_CFLAGS)$(EXTRA_LDFLAGS)),diagnostic,production)
+BUILD ?= $(if $(filter production,$(PROFILE)),build,build-$(PROFILE))
+OUTPUTDIR ?= $(if $(filter production,$(PROFILE)),.,$(BUILD))
 SOURCES		:=	source
 DATA		:=
 INCLUDES	:=	source
@@ -44,6 +48,8 @@ GRAPHICS	:=	gfx
 #GFXBUILD	:=	$(BUILD)
 ROMFS		:=	romfs
 GFXBUILD	:=	$(ROMFS)/gfx
+# Atlas metadata describes shared RomFS graphics, independent of code profiles.
+GFXHEADERS := build-gfx
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -77,7 +83,7 @@ LIBDIRS	:= $(CTRULIB)
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
 
-export OUTPUT	:=	$(CURDIR)/$(TARGET)
+export OUTPUT	:=	$(abspath $(OUTPUTDIR))/$(TARGET)
 export TOPDIR	:=	$(CURDIR)
 
 export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
@@ -116,7 +122,7 @@ export T3XFILES :=  $(GFXFILES:.t3s=.t3x)
 else
 #---------------------------------------------------------------------------------
 export ROMFS_T3XFILES	:=	$(patsubst %.t3s, $(GFXBUILD)/%.t3x, $(GFXFILES))
-export T3XHFILES		:=	$(patsubst %.t3s, $(BUILD)/%.h, $(GFXFILES))
+export T3XHFILES		:=	$(patsubst %.t3s, $(CURDIR)/$(GFXHEADERS)/%.h, $(GFXFILES))
 #---------------------------------------------------------------------------------
 endif
 #---------------------------------------------------------------------------------
@@ -131,10 +137,11 @@ export OFILES := $(OFILES_BIN) $(OFILES_SOURCES)
 
 export HFILES	:=	$(PICAFILES:.v.pica=_shbin.h) $(SHLISTFILES:.shlist=_shbin.h) \
 			$(addsuffix .h,$(subst .,_,$(BINFILES))) \
-			$(GFXFILES:.t3s=.h)
+			$(T3XHFILES)
 
 export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
+			-I$(CURDIR)/$(GFXHEADERS) \
 			-I$(CURDIR)/$(BUILD)
 
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
@@ -155,20 +162,40 @@ else
 endif
 
 ifeq ($(strip $(NO_SMDH)),)
-	export _3DSXFLAGS += --smdh=$(CURDIR)/$(TARGET).smdh
+	export _3DSXFLAGS += --smdh=$(OUTPUT).smdh
 endif
 
 ifneq ($(ROMFS),)
 	export _3DSXFLAGS += --romfs=$(CURDIR)/$(ROMFS)
 endif
 
-.PHONY: all clean
+.DEFAULT_GOAL := all
+.PHONY: all clean FORCE
+
+export DOI_BUILD_CFLAGS = $(CFLAGS)
+export DOI_BUILD_CPPFLAGS = $(CPPFLAGS)
+export DOI_BUILD_EXTRADEFS = $(_EXTRADEFS)
+export DOI_BUILD_CXXFLAGS = $(CXXFLAGS)
+export DOI_BUILD_ASFLAGS = $(ASFLAGS)
+export DOI_BUILD_LDFLAGS = $(LDFLAGS)
+export DOI_BUILD_CC = $(CC)
+export DOI_BUILD_PROFILE = $(PROFILE)
+export DOI_BUILD_CTRULIB = $(CTRULIB)
+export DOI_BUILD_LIBS = $(LIBS)
+
+FORCE:
+
+$(BUILD)/build-flags.json: FORCE | $(BUILD)
+	@python3 "$(TOPDIR)/tools/build_fingerprint.py" "$@"
 
 #---------------------------------------------------------------------------------
-all: $(BUILD) $(GFXBUILD) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
+all: $(BUILD)/build-flags.json $(BUILD) $(GFXBUILD) $(GFXHEADERS) $(DEPSDIR) $(ROMFS_T3XFILES) $(T3XHFILES)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 $(BUILD):
+	@mkdir -p $@
+
+$(GFXHEADERS):
 	@mkdir -p $@
 
 ifneq ($(GFXBUILD),$(BUILD))
@@ -184,13 +211,16 @@ endif
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) $(TARGET).3dsx $(OUTPUT).smdh $(TARGET).elf $(GFXBUILD)
+	@rm -fr $(BUILD) $(OUTPUT).3dsx $(OUTPUT).smdh $(OUTPUT).elf
 
 #---------------------------------------------------------------------------------
-$(GFXBUILD)/%.t3x	$(BUILD)/%.h	:	%.t3s
+$(GFXBUILD)/%.t3x	$(CURDIR)/$(GFXHEADERS)/%.h	:	%.t3s | $(GFXBUILD) $(GFXHEADERS)
 #---------------------------------------------------------------------------------
 	@echo $(notdir $<)
-	@tex3ds -i $< -H $(BUILD)/$*.h -d $(DEPSDIR)/$*.d -o $(GFXBUILD)/$*.t3x
+	@tex3ds -i $< -H $(GFXHEADERS)/$*.h -d $(GFXHEADERS)/$*.d -o $(GFXBUILD)/$*.t3x
+
+# PNG edits must invalidate the shared atlas before entering a code profile.
+-include $(wildcard $(GFXHEADERS)/*.d)
 
 #---------------------------------------------------------------------------------
 else
@@ -200,7 +230,7 @@ else
 #---------------------------------------------------------------------------------
 $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
 
-$(OFILES_SOURCES) : $(HFILES) $(MAKEFILE_LIST)
+$(OFILES_SOURCES) : $(HFILES) $(MAKEFILE_LIST) $(TOPDIR)/$(BUILD)/build-flags.json
 
 $(OUTPUT).elf	:	$(OFILES)
 

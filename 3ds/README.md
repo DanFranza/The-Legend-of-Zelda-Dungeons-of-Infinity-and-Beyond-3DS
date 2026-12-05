@@ -2,6 +2,19 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v61 improves doorway and chest approaches, checks generated routes before
+entry and keeps large-room enemies, projectiles and Pikit-held items alive
+across storage-cell boundaries. Rewards now update physical inventory cells
+and stock counters in one operation. Two verified generations protect saves,
+profiles and options; SD errors remain visible while writes are pending.
+Texture replacement waits for the GPU and failed audio loads use a bounded
+retry delay. Save format **38** and the existing display options are retained.
+See [the v61 report](docs/FIDELITY-V61.md) for implementation and validation,
+and [native build and package checks](docs/NATIVE-BUILD.md) for reproducible
+ARM builds and CI.
+[CIA](../doi3ds.cia), [3DSX](../doi3ds.3dsx),
+[FBI QR code](../QR-FBI-Zelda-DOI-v61.png).
+
 v60 adds saved **800px 2D** and **3D depth** options before play and under
 **Pause → Options**. High resolution defaults off; Strong depth defaults on
 and can be reverted to Normal. Camera choices and image proportions are
@@ -43,23 +56,22 @@ for the framing tradeoff, memory checks and physical-hardware limits.
 
 ## Build
 
-Requires devkitPro with the `3ds-dev` group (`tex3ds`, `3dsxtool`) and Python 3 with Pillow. Run from `3ds/`, after a root `python3 build.py` has produced `../.build`:
+Requires devkitPro with the `3ds-dev` group (`tex3ds`, `3dsxtool`) and the
+pinned Python dependencies in `requirements-native.txt`. The committed PNGs,
+atlas descriptions and RomFS data rebuild without a GameMaker `.build`
+directory. From the repository root:
 
 ```sh
 export DEVKITPRO=/opt/devkitpro DEVKITARM=/opt/devkitpro/devkitARM
-export PATH=$PATH:$DEVKITPRO/tools/bin:$DEVKITARM/bin
-python3 tools/export_dungeons.py ../.build/port/apk/assets/data/data_d
-python3 tools/export_roomtpl.py ../.build/port/apk/assets/data/data_r
-python3 tools/build_assets.py ../.build/export
-python3 tools/export_fidelity_assets.py ../.build/export
-python3 tools/export_prison.py ../.build/port/apk/assets/game.droid
-python3 tools/export_audio.py ../.build/port/apk/assets romfs/audio.bin
-python3 tools/export_front.py ../.build/export ../.build/port/apk/assets/data/data_r
-python3 tools/export_dungeon_art.py ../.build/export/tilesets/Tileset.png
-make
+export PATH="$DEVKITPRO/tools/bin:$DEVKITARM/bin:$PATH"
+python3 3ds/tools/atlas_paths.py
+make -C 3ds
 ```
 
-The result is `doi3ds.3dsx`. Run the tests with `python3 -m unittest discover -s tests`.
+The result is `3ds/doi3ds.3dsx`. Run tests with
+`python3 -m unittest discover -s 3ds/tests`. The
+[native build guide](docs/NATIVE-BUILD.md) covers separate diagnostic builds,
+asset refreshes, CIA/3DSX/QR packaging and package verification.
 
 ## Status
 

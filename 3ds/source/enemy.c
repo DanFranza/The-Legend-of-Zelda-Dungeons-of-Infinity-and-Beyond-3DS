@@ -516,15 +516,16 @@ bool enemy_weapon_hit(Game *g, Enemy *e, int wclass, float from_x, float from_y)
 		return true;
 	}
 	if (e->type == EN_GURU) {
-		if (e->head < 0 || e->head >= MAX_ENEMIES || g->enemies[e->head].type != EN_GURU_BAR) return false;
+		if (e->head < 0 || e->head >= MAX_ACTORS || g->enemies[e->head].type != EN_GURU_BAR) return false;
 		const int parent = e->head;
-		for (int i = 0; i < MAX_ENEMIES; i++) {
+		for (int i = 0; i < MAX_ACTORS; i++) {
 			Enemy *f = &g->enemies[i];
 			if (!f->alive || f->type != EN_GURU || f->head != parent) continue;
 			game_room_effect(g, FX_GURU_POOF, f->x, f->y, 20, false);
 			f->alive = false;
 		}
-		g->guru_cleared[g->cy * DUN_GRID + g->cx] = 1;
+		const int origin=g->enemies[parent].origin_cell;
+		g->guru_cleared[origin>0 && origin<=DUN_GRID*DUN_GRID?origin-1:g->cy*DUN_GRID+g->cx] = 1;
 		g->events |= EV_HIT;
 		return true;
 	}
@@ -537,7 +538,7 @@ bool enemy_weapon_hit(Game *g, Enemy *e, int wclass, float from_x, float from_y)
 bool enemies_hit_rect(Game *g, int wclass, float from_x, float from_y, float l, float t, float r, float b, bool lower)
 {
 	bool any = false;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (e->alive && e->lower == lower && mask_overlap_rect(enemy_mask(e), e->x, e->y - e->z, l, t, r, b)) any |= enemy_weapon_hit(g, e, wclass, from_x, from_y);
 	}
@@ -547,7 +548,7 @@ bool enemies_hit_rect(Game *g, int wclass, float from_x, float from_y, float l, 
 bool enemies_hit_circle(Game *g, int wclass, float cx, float cy, float radius, bool lower)
 {
 	bool any = false;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (e->alive && e->lower == lower && mask_overlap_circle(enemy_mask(e), e->x, e->y - e->z, cx, cy, radius)) any |= enemy_weapon_hit(g, e, wclass, cx, cy);
 	}
@@ -557,7 +558,7 @@ bool enemies_hit_circle(Game *g, int wclass, float cx, float cy, float radius, b
 bool enemies_hit_mask(Game *g, int wclass, const Mask *m, float x, float y, bool lower)
 {
 	bool any = false;
-	for (int i = 0; i < MAX_ENEMIES; i++) {
+	for (int i = 0; i < MAX_ACTORS; i++) {
 		Enemy *e = &g->enemies[i];
 		if (e->alive && e->lower == lower && mask_overlap(m, x, y, enemy_mask(e), e->x, e->y - e->z)) any |= enemy_weapon_hit(g, e, wclass, x, y);
 	}
@@ -739,7 +740,7 @@ static void die(Game *g, Enemy *e)
 	g->events |= EV_KILL;
 	g->stats[GS_KILLS]++;
 	game_curse_task(g, CT_KILL, -1, 1); /* Enemy_Destroy */
-	if (e->held != DROP_NONE) game_drop_item_floor(g, e->x, e->y, e->held, game_enemy_def(e->type)->from, e->lower);
+	if (e->held != DROP_NONE) game_drop_enemy_item(g,e);
 	e->held = DROP_NONE;
 }
 
@@ -750,8 +751,8 @@ static void alarm_fire(Game *g, Enemy *e, int n)
 		if (n == 0 && e->state == ES_STOP) { e->state = ES_JUMP; e->alarm[0] = 25; }
 		else if (n == 0 && e->state == ES_JUMP) {
 			e->state = ES_STOP;
-			int i; for (i = 0; i < MAX_ENEMIES && g->enemies[i].alive; i++);
-			if (i < MAX_ENEMIES) { Enemy *child = &g->enemies[i]; enemy_spawn(g, child, EN_KYAMERON_MOVING, e->x, e->y, DROP_NONE); child->head = (int)(e - g->enemies); child->lower = e->lower; }
+			int i; for (i = 0; i < MAX_ACTORS && g->enemies[i].alive; i++);
+			if (i < MAX_ACTORS) { Enemy *child = &g->enemies[i]; enemy_spawn(g, child, EN_KYAMERON_MOVING, e->x, e->y, DROP_NONE); child->head = (int)(e - g->enemies); child->lower = e->lower; child->origin_cell=e->origin_cell; }
 			else e->alarm[0] = 150;
 		}
 		break;
@@ -1270,8 +1271,9 @@ static void move_enemy(Game *g, Enemy *e)
 			e->x = nx; e->y = ny;
 		}
 	}
-	if (e->x < 16) { e->x = 16; e->wall_x = true; } else if (e->x > ROOM_W - 16) { e->x = ROOM_W - 16; e->wall_x = true; }
-	if (e->y < 16) { e->y = 16; e->wall_y = true; } else if (e->y > ROOM_H - 16) { e->y = ROOM_H - 16; e->wall_y = true; }
+	float left,top,right,bottom;game_room_bounds(g,&left,&top,&right,&bottom);
+	if (e->x < left+16) { e->x = left+16; e->wall_x = true; } else if (e->x > right-16) { e->x = right-16; e->wall_x = true; }
+	if (e->y < top+16) { e->y = top+16; e->wall_y = true; } else if (e->y > bottom-16) { e->y = bottom-16; e->wall_y = true; }
 }
 
 /* EnemyCanHurtLink: knocked back, pushed, asleep, waking, stunned, frozen or burning enemies do not touch. */
@@ -1286,6 +1288,7 @@ void enemy_spawn(Game *g, Enemy *e, int type, float x, float y, int held)
 	const EnemyDef *d = game_enemy_def(type);
 	*e = (Enemy){ .x = x, .y = y, .type = type, .alive = true, .hit_allowed = true, .energy = 0,
 	              .attack = d->attack, .held = held, .dir = 1, .look = 1, .lower = game_floor_at(g, x, y) };
+	e->origin_cell=g->cy*DUN_GRID+g->cx+1;
 	e->slarok = type == EN_OCTOROK && g->level > 7;
 	e->variant = (type == EN_SNAP && g->level > 7) || (type == EN_POE && g->level == 12) || (type == EN_BARI && g->level == 12) || (type == EN_WIZZROBE && g->level == 12) || (type == EN_KODONGO && g->level > 8) || (type == EN_LEEVER && choose2(g)) || (type == EN_GORIYA && choose2(g));
 	e->base_index = e->slarok ? 5 : type == EN_SOLDIER ? (g->level == 3 ? 2 : 1) : type == EN_GIBDO && g->level >= 7 ? 6 : type == EN_ROPA && g->level >= 11 ? 6 : type == EN_SNAP && e->variant ? 7 : type == EN_POE && g->level != 4 ? (e->variant ? 6 : 3) : type == EN_BARI && e->variant ? 5 : type == EN_WIZZROBE && e->variant ? 5 : type == EN_KODONGO && e->variant ? 6 : d->energy_index;
@@ -1400,7 +1403,7 @@ bool enemy_update(Game *g, Enemy *e)
 	}
 	if (e->type == EN_GURU_BAR) { e->angle = fmodf(e->angle + e->speed, 360); return false; }
 	if (e->type == EN_GURU) {
-		if (e->head < 0 || e->head >= MAX_ENEMIES) return false;
+		if (e->head < 0 || e->head >= MAX_ACTORS) return false;
 		const Enemy *bar = &g->enemies[e->head];
 		if (!bar->alive || bar->type != EN_GURU_BAR) { e->alive = false; return false; }
 		const float a = RAD(bar->angle), r = 16 + 14 * e->count;
@@ -1441,7 +1444,7 @@ bool enemy_update(Game *g, Enemy *e)
 
 	check_hit(g, e);
 	if (e->type == EN_KYAMERON_MOVING && (e->state == ES_KNOCK || (e->electric && (e->wall_x || e->wall_y)))) {
-		if (e->head >= 0 && e->head < MAX_ENEMIES && g->enemies[e->head].alive && g->enemies[e->head].type == EN_KYAMERON_EMITTER) g->enemies[e->head].alarm[0] = 150;
+		if (e->head >= 0 && e->head < MAX_ACTORS && g->enemies[e->head].alive && g->enemies[e->head].type == EN_KYAMERON_EMITTER) g->enemies[e->head].alarm[0] = 150;
 		game_room_effect(g, FX_KYAMERON_BURST, e->x, e->y, 20, e->lower);
 		e->alive = false; return false;
 	}

@@ -72,6 +72,8 @@ void shot_fire_ex(Game *g, float x, float y, float vx, float vy, int kind, float
 /* LinkBounceBack: Link is thrown away from (fx, fy) without damage or invincibility; false when he is already in the hurt state. */
 bool game_link_bounce(Game *g, float fx, float fy, float speed, int ticks);
 
+void game_drop_enemy_item(Game *g,const Enemy *e);
+
 /* boss.c */
 void boss_spawn(Game *g);
 /* One tick of the boss and its contact with Link. True when Link died. */
