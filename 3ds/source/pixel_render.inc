@@ -2,17 +2,19 @@
    before it. Integer screen edges stay away from the rasterizer's half-pixel
    ownership threshold, including when a tile meets an integer scissor. */
 static float pixel_scale=-1,pixel_inverse;
+static unsigned pixel_columns=400;
 static void pixel_prepare(void)
 {
  if(pixel_scale!=g_stereo_scale){pixel_scale=g_stereo_scale;pixel_inverse=1/pixel_scale;}
 }
 static float pixel_edge(float p,float centre)
 {
- const float screen=centre+(p-centre)*pixel_scale+.5f;
+ const float samples=centre==200?pixel_columns/400.0f:1;
+ const float screen=(centre+(p-centre)*pixel_scale)*samples+.5f;
  /* ARMv6 has truncation in hardware, but floorf is a library call. */
  int edge=(int)screen;
  if(screen<edge)edge--;
- return centre+(edge-centre)*pixel_inverse;
+ return centre+(edge/samples-centre)*pixel_inverse;
 }
 static bool pixel_image(C2D_Image img,const C2D_DrawParams *params,const C2D_ImageTint *tint)
 {

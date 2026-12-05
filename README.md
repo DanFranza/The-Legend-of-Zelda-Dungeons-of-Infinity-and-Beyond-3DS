@@ -4,6 +4,15 @@ A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's
 
 ## Current 3DS build
 
+**v60 — Optional 800px 2D and stronger stereoscopic depth.** In the start
+settings or **Pause → Options**, enable **800px 2D** for an 800 × 240 top
+framebuffer. The field of view and proportions stay the same. In gameplay,
+raising the 3D slider switches to 400 × 240 per eye; lowering it restores
+the selected 2D mode. **3D depth → Strong** increases depth; **Normal** keeps
+the previous effect. Both preferences are saved. Old 2DS uses 400px.
+[Validation and hardware limits](3ds/docs/FIDELITY-V60.md).
+[CIA](doi3ds.cia), [3DSX](doi3ds.3dsx), [FBI QR code](QR-FBI-Zelda-DOI-v60.png).
+
 **v59 — Triforce HOME Menu icon.** The original game's golden Triforce replaces
 the generic compilation icon in the CIA and Homebrew Launcher. Gameplay is
 unchanged from v58. [CIA](doi3ds.cia), [3DSX](doi3ds.3dsx),

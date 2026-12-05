@@ -31,7 +31,7 @@ static const MenuDef MENUS[FM_COUNT] = {
 	[FM_BONUS] = { "Pick a Bonus Item", 22, true, 8,
 		{ "None", "100 Rupees", "+1 Inv Slot", "+1 Health", "Wooden Shield", "Rod of Stone", "10 Fire Orbs", "Antidote" } },
 	[FM_CHALLENGES] = { "Challenges", 22, true, 7, { "Back", "Preset", "Classic", "Survival", "Dungeon", "Restrictions", "Defaults" } },
-	[FM_SETTINGS] = { "Settings", 26, true, 6, { "Back", "Effects", "Music", "Frame", "Display", "Camera" } },
+	[FM_SETTINGS] = { "Settings", 26, true, 8, { "Back", "Effects", "Music", "Frame", "Display", "Camera", "800px 2D", "3D depth" } },
 	[FM_CHARACTER] = { "Select a Character", 22, false, 0, { 0 } },
 	[FM_CONTROLS] = { "Controls", 22, true, 9, { "Back", "Sword", "Action", "Item", "Map", "Strafe", "Inventory", "HUD", "Cycle" } },
 	[FM_CREDITS] = { "Credits", 32, false, 0, { 0 } },
@@ -167,6 +167,8 @@ void front_setting_value(const FrontSettings *s, int i, char out[FRONT_SETTING_V
 	else if (i == 3) snprintf(out, FRONT_SETTING_VALUE_SIZE, "%s", s->crt ? "On" : "Off");
 	else if (i == 4) snprintf(out, FRONT_SETTING_VALUE_SIZE, "%s", s->widescreen ? "16:9" : "Native");
 	else if (i == 5) snprintf(out, FRONT_SETTING_VALUE_SIZE, "%s", s->fixed_camera ? "Fixed screens" : "Follow");
+	else if (i == 6) snprintf(out, FRONT_SETTING_VALUE_SIZE, "%s", s->hires_2d ? "On" : "Off");
+	else if (i == 7) snprintf(out, FRONT_SETTING_VALUE_SIZE, "%s", s->strong_3d ? "Strong" : "Normal");
 }
 
 /* GearSprites: the sprite, then its offset from where the list draws it; the small value is drawn over it. */
@@ -349,9 +351,10 @@ static FrontAction name_step(Front *f, Users *users, uint32_t pressed, uint32_t 
 static FrontAction settings_step(Front *f, FrontSettings *st, uint32_t pressed)
 {
 	const int delta = (pressed & UI_RIGHT) ? 1 : (pressed & UI_LEFT) ? -1 : 0;
-	if (f->sel_side == 3 || f->sel_side == 4 || f->sel_side == 5) {
+	if (f->sel_side >= 3 && f->sel_side <= 7) {
 		if (!(pressed & (UI_LEFT | UI_RIGHT | UI_OK))) return FRONT_NONE;
-		bool *enabled = f->sel_side == 3 ? &st->crt : f->sel_side == 4 ? &st->widescreen : &st->fixed_camera;
+		bool *enabled = f->sel_side == 3 ? &st->crt : f->sel_side == 4 ? &st->widescreen :
+		    f->sel_side == 5 ? &st->fixed_camera : f->sel_side == 6 ? &st->hires_2d : &st->strong_3d;
 		*enabled = !*enabled;
 		say(f, SFX_TEXT);
 		return FRONT_VOLUME;

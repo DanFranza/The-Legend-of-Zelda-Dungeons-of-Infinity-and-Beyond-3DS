@@ -145,7 +145,7 @@ static void draw_camera_world(const Game *g)
 			/* One viewport mask, independent of depth: bypass the assembly
 			   and per-cell scissors being compared in this diagnostic mode. */
 			int clip[4];
-			if(camera_scissor(BASE_OX+g_camx,BASE_OY+g_camy,c.w,c.h,c.scale,clip)){
+			if(camera_scissor_columns(BASE_OX+g_camx,BASE_OY+g_camy,c.w,c.h,c.scale,g_screen_columns,clip)){
 				C2D_Flush();C3D_SetScissor(GPU_SCISSOR_NORMAL,clip[0],clip[1],clip[2],clip[3]);
 			}
 		}
@@ -160,12 +160,12 @@ static void draw_camera_world(const Game *g)
 			if((s->cx==g->cx && s->cy==g->cy)!=((pass&1)!=0))continue;
 			g_camx=s->cx*256-c.x+(VIEW_W-c.w)*.5f;
 			g_camy=s->cy*256-c.y+(VIEW_H-c.h)*.5f;g_shx=g_shy=0;
-			const float edge_shift=stereo_offset(g_eye,g_stereo_strength,1.3f,c.scale);
+			const float edge_shift=stereo_offset_profile(g_eye,g_stereo_strength,1.3f,c.scale,g_strong_3d);
 			if(BASE_OX+g_camx+ROOM_W+fabsf(edge_shift)<0 || BASE_OX+g_camx-fabsf(edge_shift)>TOP_W ||
 			    BASE_OY+g_camy+ROOM_H<0 || BASE_OY+g_camy>TOP_H)continue;
 			g_preview=false;
 			int clip[4];
-			if(!camera_scissor(BASE_OX+g_camx-fabsf(edge_shift),BASE_OY+g_camy,ROOM_W+2*fabsf(edge_shift),ROOM_H,c.scale,clip))continue;
+			if(!camera_scissor_columns(BASE_OX+g_camx-fabsf(edge_shift),BASE_OY+g_camy,ROOM_W+2*fabsf(edge_shift),ROOM_H,c.scale,g_screen_columns,clip))continue;
 			g_cell_clip=true;g_clip_x=BASE_OX+g_camx;g_clip_y=BASE_OY+g_camy;g_clip_scale=c.scale;
 			const DunRoom *room=&s->dun.rooms[s->dun.map[s->cy][s->cx]];
 			g_clip_room_x=BASE_OX+g_camx+(room->gx-s->cx)*ROOM_W;

@@ -7,6 +7,8 @@ CameraView camera_view(const Game *g,bool wide);
 CameraView camera_fixed_view(const Game *g,bool wide);
 CameraView camera_blend(CameraView from,CameraView to,float t);
 bool camera_scissor(float x,float y,float w,float h,float scale,int out[4]);
+/* Rotated framebuffer: horizontal LCD samples occupy the second axis. */
+bool camera_scissor_columns(float x,float y,float w,float h,float scale,unsigned columns,int out[4]);
 /* Native view relative to the active storage cell, for engine queries. */
 typedef struct { float x,y; } RoomCamera;
 RoomCamera camera_room(const Game *g);

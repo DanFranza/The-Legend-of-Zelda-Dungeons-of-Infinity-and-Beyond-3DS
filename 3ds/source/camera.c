@@ -62,6 +62,12 @@ CameraView camera_blend(CameraView from,CameraView to,float t)
    Keep this conversion testable without the GPU. */
 bool camera_scissor(float x,float y,float w,float h,float scale,int out[4])
 {
+	return camera_scissor_columns(x,y,w,h,scale,400,out);
+}
+
+bool camera_scissor_columns(float x,float y,float w,float h,float scale,unsigned columns,int out[4])
+{
+	if(columns!=400 && columns!=800)return false;
 	float l=200+(x-200)*scale,t=120+(y-120)*scale;
 	/* Transform each source edge independently. top*scale + height*scale
 	   can land on the other side of a half-pixel from (top+height)*scale,
@@ -71,8 +77,9 @@ bool camera_scissor(float x,float y,float w,float h,float scale,int out[4])
 	if(l>=r || t>=b)return false;
 	/* Adjacent cells share exactly one pixel boundary. Overlapping
 	   masks would apply the multiplicative lighting twice at a seam. */
-	out[0]=240-(int)floorf(b+.5f);out[1]=400-(int)floorf(r+.5f);
-	out[2]=240-(int)floorf(t+.5f);out[3]=400-(int)floorf(l+.5f);
+	const float samples=columns/400.0f;
+	out[0]=240-(int)floorf(b+.5f);out[1]=columns-(int)floorf(r*samples+.5f);
+	out[2]=240-(int)floorf(t+.5f);out[3]=columns-(int)floorf(l*samples+.5f);
 	return true;
 }
 

@@ -82,6 +82,9 @@ static int g_throw_orb;
 static unsigned perf_flushes;
 #define C2D_Flush() (perf_flushes++, (C2D_Flush)())
 #endif
+#include "display_render.inc"
+static TopDisplay g_display;
+static bool g_hires_supported,g_stereo_supported=true;
 #include "stereo_render.inc"
 #include "pixel_render.inc"
 
@@ -2902,7 +2905,7 @@ static void front_window(const Ui *u, int menu, float x, bool side)
 	menu_window(x, FV_Y + FRONT_TITLE_Y, (float)w, FRONT_TITLE_H, active);
 	menu_window(x, FV_Y + FRONT_LIST_Y, (float)w, FRONT_LIST_H, active);
 	menu_text(x + w / 2.0f, FV_Y + FRONT_TITLE_Y + 8, 1, front_title(f, &u->users, side), active);
-	const FrontSettings fs = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen, u->fixed_camera };
+	const FrontSettings fs = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen, u->fixed_camera, u->hires_2d, u->strong_3d };
 	for (int i = 0; i < front_count(menu); i++) {
 		const float ry = (float)(FV_Y + front_row_y(menu, i));
 		char value[24];
@@ -3076,20 +3079,23 @@ static void draw_menu(const Ui *u, const Game *g, const char *notice)
 	}
 	case SCR_OPTIONS: {
 		text(60, 10, 0.9f, WHITE, "Options");
-		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "Retro frame", "Display", "Camera", "Back" };
+		static const char *const names[OPT_COUNT] = { "Effects volume", "Music volume", "Retro frame", "Display", "Camera", "800px 2D", "3D depth", "Back" };
 		for (int i = 0; i < OPT_COUNT; i++) {
 			u32 c = i == u->cursor ? GOLD : WHITE;
-			const int y = 40 + i * 30;
-			text(40, y, 0.7f, c, "%s%s", i == u->cursor ? "> " : "  ", names[i]);
+			const int y = 36 + i * 22;
+			text(40, y, 0.6f, c, "%s%s", i == u->cursor ? "> " : "  ", names[i]);
 			if (i == OPT_BACK) continue;
-			if (i == OPT_CRT) { text(60, y + 14, 0.5f, u->crt ? GOLD : GREY, "%s (top screen)", u->crt ? "On" : "Off"); continue; }
-			if (i == OPT_DISPLAY) { text(60, y + 14, 0.5f, GOLD, "%s", u->widescreen ? "16:9 (natural proportions)" : "Native (square pixels)"); continue; }
-			if (i == OPT_CAMERA) { text(60, y + 14, 0.5f, GOLD, "%s", u->fixed_camera ? "Fixed screens (full cell)" : "Follow large rooms"); continue; }
+			if (i == OPT_CRT) { text(60, y + 11, 0.43f, u->crt ? GOLD : GREY, "%s (top screen)", u->crt ? "On" : "Off"); continue; }
+			if (i == OPT_DISPLAY) { text(60, y + 11, 0.43f, GOLD, "%s", u->widescreen ? "16:9 (natural proportions)" : "Native (square pixels)"); continue; }
+			if (i == OPT_CAMERA) { text(60, y + 11, 0.43f, GOLD, "%s", u->fixed_camera ? "Fixed screens (full cell)" : "Follow large rooms"); continue; }
+			if (i == OPT_HIRES) { text(60,y+11,.43f,GOLD,"%s", !g_hires_supported?"Unavailable on this console":u->hires_2d?"On (800 x 240 in 2D)":"Off (400 x 240 in 2D)"); continue; }
+			if (i == OPT_DEPTH) { text(60,y+11,.43f,GOLD,"%s", u->strong_3d?"Strong (slider controls strength)":"Normal (previous depth)"); continue; }
 			int v = i == OPT_SFX ? u->sfx_vol : u->music_vol;
 			for (int k = 0; k < VOLUME_MAX; k++)
-				C2D_DrawRectSolid(60 + k * 20, y + 22, 0, 16, 6, k < v ? c : C2D_Color32(60, 60, 80, 255));
+				C2D_DrawRectSolid(60 + k * 20, y + 13, 0, 16, 4, k < v ? c : C2D_Color32(60, 60, 80, 255));
 		}
-		text(16, 226, 0.45f, GREY, "Left/Right: change   B: back");
+		if(u->hires_2d && g_display.hires_failed)text(16,213,.4f,GOLD,"800px unavailable: using 400px to save memory.");
+		text(16, 228, 0.45f, GREY, "Left/Right: change   B: back");
 		break;
 	}
 	case SCR_ARCADE: {
@@ -3526,12 +3532,21 @@ int main(void)
 		C3D_Fini(); return startup_error("Not enough memory for drawing.");
 	}
 	C2D_Prepare();
-	C3D_RenderTarget *top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-	C3D_RenderTarget *right = NULL;
-	bool stereo_active = false, stereo_failed = false;
+	u8 model=255;
+	if(R_SUCCEEDED(cfguInit())){
+		if(R_SUCCEEDED(CFGU_GetSystemModel(&model))){
+			g_hires_supported=model!=CFG_MODEL_2DS;
+			g_stereo_supported=model!=CFG_MODEL_2DS && model!=CFG_MODEL_N2DSXL;
+		}
+		cfguExit();
+	}
+	if(!display_prepare(&g_display,false,false,g_hires_supported)){
+		C2D_Fini();C3D_Fini();return startup_error("Not enough memory for the top screen.");
+	}
+	bool display_failed=false;
 	C3D_RenderTarget *bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 	g_text = C2D_TextBufNew(2048);
-	if (!top || !bot || !g_text) {
+	if (!bot || !g_text) {
 		if (g_text) C2D_TextBufDelete(g_text);
 		C2D_Fini(); C3D_Fini();
 		return startup_error("Not enough memory for the screens.");
@@ -3563,7 +3578,7 @@ int main(void)
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	mkdir(DATA_DIR, 0777);
-	memory_probe_begin(DATA_DIR "/memory-v58.log");
+	memory_probe_begin(DATA_DIR "/memory-v60.log");
 	static Game game;
 	static Ui ui;
 	Users users;
@@ -3697,6 +3712,9 @@ int main(void)
 	while (aptMainLoop()) {
 #ifdef DOI_PERF_PROBE
 		perf_setup(&game,&ui);
+#ifdef DOI_DISPLAY_PROBE
+		if(perf_frame>=PERF_LIMIT)break;
+#endif
 #endif
 #ifdef DOI_SEAM_PROBE
 		seam_setup(&game,&ui);
@@ -3952,16 +3970,15 @@ int main(void)
 #endif
 		const bool stereo_world = ui.screen != SCR_TITLE && ui.screen != SCR_FRONT && ui.screen != SCR_GAME_OVER &&
 		    ui.screen != SCR_SLOT && ui.screen != SCR_POKER && ui.screen != SCR_CLAW && ui.screen != SCR_ENDING;
-		bool stereo = stereo_world && g_stereo_strength > .01f && !stereo_failed;
-		if (stereo && !right) {
-			/* The right image needs only a render target, never another world
-			   cache or atlas. Leave a reserve for music/character changes. */
-			if (linearSpaceFree() < 4*1024*1024 || vramSpaceFree() < 768*1024) stereo_failed = true;
-			else right = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
-			if (!right) stereo_failed = true;
-			stereo = !stereo_failed;
+		/* Target deletion waits for the previous GPU work. Never change mode
+		   or free a framebuffer inside an active C3D frame. */
+		if(!display_prepare(&g_display,ui.hires_2d,
+		    stereo_world && g_stereo_supported && g_stereo_strength>.01f,g_hires_supported)){
+			display_failed=true;break;
 		}
-		if (stereo != stereo_active) { gfxSet3D(stereo); stereo_active = stereo; }
+		const bool stereo=g_display.mode==DISPLAY_STEREO;
+		g_screen_columns=g_display.mode==DISPLAY_HIRES?800:400;
+		pixel_columns=g_screen_columns;g_strong_3d=ui.strong_3d;
 		g_tick++; /* Animation time advances once, irrespective of eye count. */
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 #ifdef DOI_PERF_PROBE
@@ -3970,7 +3987,7 @@ int main(void)
 		C2D_TextBufClear(g_text);
 		for (int eye = 0; eye < (stereo ? 2 : 1); eye++) {
 		g_eye = stereo ? (eye ? 1 : -1) : 0; g_parallax = 0;
-		C3D_RenderTarget *target = eye ? right : top;
+		C3D_RenderTarget *target = eye ? g_display.right : g_display.top;
 		C2D_TargetClear(target, C2D_Color32(0, 0, 0, 255));
 		C2D_SceneBegin(target);
 #ifdef DOI_LINKSHEET
@@ -4135,6 +4152,9 @@ int main(void)
 		memory_probe_frame(&game,C3D_GetCmdBufUsage());
 	}
 
+	/* Deleting a linked target waits for the last asynchronous GPU frame.
+	   Only then may character sheets and the other referenced atlases go. */
+	display_release(&g_display);
 	load_character(0, 0);
 	if (g_sheet) C2D_SpriteSheetFree(g_sheet);
 	if (g_front) C2D_SpriteSheetFree(g_front);
@@ -4149,6 +4169,7 @@ int main(void)
 	C2D_TextBufDelete(g_text);
 	C2D_Fini();
 	C3D_Fini();
+	if(display_failed)return startup_error("Not enough memory to restore the display.");
 	gfxExit();
 	return 0;
 }

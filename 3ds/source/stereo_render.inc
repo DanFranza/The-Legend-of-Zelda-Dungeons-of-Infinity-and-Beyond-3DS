@@ -1,6 +1,8 @@
 /* One scene is prepared per game tick, then drawn with two projections.
    No scene, sprite sheet or gameplay state is duplicated for the right eye. */
 static int g_eye;
+static unsigned g_screen_columns=400;
+static bool g_strong_3d;
 static float g_stereo_strength,g_stereo_scale=1,g_parallax;
 static bool g_cell_clip,g_defer_lighting,g_clip_valid;
 static int g_applied_clip[4];
@@ -12,7 +14,7 @@ static void cell_clip_apply(void)
  /* At an outer room boundary, keep protruding pixels inside the room's
     lighting footprint. Internal cell masks still follow each depth. */
  if(g_eye){x=fmaxf(x,g_clip_room_x);right=fminf(right,g_clip_room_x+g_clip_room_w);}
- if(!camera_scissor(x,g_clip_y,right-x,ROOM_H,g_clip_scale,clip))memset(clip,0,sizeof clip);
+ if(!camera_scissor_columns(x,g_clip_y,right-x,ROOM_H,g_clip_scale,g_screen_columns,clip))memset(clip,0,sizeof clip);
  /* Parallax changes vertex positions on the CPU. Flush only if it also
     changes the integer GPU scissor, not for every tile/actor depth. */
  if(!g_clip_valid || memcmp(clip,g_applied_clip,sizeof clip)){
@@ -24,7 +26,7 @@ static void cell_clip_apply(void)
 static void depth_set(float depth)
 {
  if(!g_eye){g_parallax=0;return;}
- const float shift=stereo_offset(g_eye,g_stereo_strength,depth,g_stereo_scale);
+ const float shift=stereo_offset_profile(g_eye,g_stereo_strength,depth,g_stereo_scale,g_strong_3d);
  if(shift==g_parallax)return;
  g_parallax=shift;
  if(g_cell_clip)cell_clip_apply();

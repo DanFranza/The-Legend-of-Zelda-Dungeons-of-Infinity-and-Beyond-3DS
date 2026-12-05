@@ -2,6 +2,13 @@
 
 A from-scratch C engine (devkitARM, libctru, citro2d) that reuses the original's data and art. It is not a GameMaker runtime.
 
+v60 adds saved **800px 2D** and **3D depth** options before play and under
+**Pause → Options**. High resolution defaults off; Strong depth defaults on
+and can be reverted to Normal. Camera choices and image proportions are
+preserved. The 3D slider selects two 400 × 240 eye images during gameplay.
+See [the v60 report](docs/FIDELITY-V60.md) for mode changes, memory checks
+and remaining physical-console validation.
+
 v59 replaces the generic application icon with the game's original golden
 Triforce. The build uses `icon.png`, reproducible with
 `python3 tools/build_home_icon.py`. Both SMDH icon sizes are supplied for HOME

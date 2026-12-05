@@ -14,6 +14,14 @@ float stereo_offset(int eye,float strength,float depth,float scale)
  if(!isfinite(scale) || scale<=0)return 0;
  return (eye<0?-1:eye>0?1:0)*2.5f*bounded(strength,0,1)*bounded(depth,0,1.3f)/scale;
 }
+float stereo_offset_profile(int eye,float strength,float depth,float scale,bool strong)
+{
+ if(!strong)return stereo_offset(eye,strength,depth,scale);
+ if(!isfinite(scale) || scale<=0)return 0;
+ const float screen=fminf(5,2.5f*1.7f*bounded(strength,0,1)*bounded(depth,0,1.3f));
+ const float shift=(eye<0?-1:eye>0?1:0)*screen/scale;
+ return isfinite(shift)?shift:0;
+}
 float stereo_link_plane(const Game *g)
 {
  float lower=g->p.lower_floor?1:0;

@@ -6,6 +6,74 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 class StereoTest(unittest.TestCase):
+    def test_strong_profile_preserves_normal_and_bounds_separation(self):
+        code = r'''
+#include "stereo.h"
+#include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <string.h>
+static Game game,unchanged;
+static void eq(float a,float b){assert(fabsf(a-b)<.00001f);}
+int main(void){
+ const float scales[]={.875f,1,225.f/224,1.5625f,4};
+ for(unsigned si=0;si<sizeof scales/sizeof *scales;si++){
+  float scale=scales[si];
+  for(int strength=0;strength<=100;strength++)for(int depth=0;depth<=130;depth++){
+   const float s=strength/100.f,d=depth/100.f;
+   float old=stereo_offset(1,s,d,scale);
+   eq(stereo_offset_profile(1,s,d,scale,false),old);
+   float strong=stereo_offset_profile(1,s,d,scale,true);
+   eq(strong,-stereo_offset_profile(-1,s,d,scale,true));
+   eq(strong*scale,fminf(5,old*scale*1.7f));
+   assert(strong>=old-.00001f && strong*scale<=5.00001f);
+   eq(stereo_offset_profile(0,s,d,scale,true),0);
+  }
+  eq(stereo_offset_profile(1,1,1.3f,scale,true)*scale,5);
+  eq(stereo_offset_profile(1,1,0,scale,true),0);
+  eq(stereo_offset_profile(1,0,1.3f,scale,true),0);
+  eq(stereo_offset_profile(1,2,2,scale,true)*scale,5);
+  eq(stereo_offset_profile(1,-1,1,scale,true),0);
+  eq(stereo_offset_profile(1,1,-1,scale,true),0);
+  eq(stereo_offset_profile(1,NAN,1,scale,true),0);
+  eq(stereo_offset_profile(1,1,NAN,scale,true),0);
+  eq(stereo_offset_profile(1,INFINITY,1,scale,true),0);
+ }
+ eq(stereo_offset_profile(1,1,1,0,true),0);
+ eq(stereo_offset_profile(1,1,1,-1,true),0);
+ eq(stereo_offset_profile(1,1,1,NAN,true),0);
+ eq(stereo_offset_profile(1,1,1,INFINITY,true),0);
+ assert(isfinite(stereo_offset_profile(1,1,1,FLT_MIN/1000,true)));
+ for(int dir=0;dir<4;dir++)for(int from=0;from<2;from++){
+  game=(Game){0};game.stair_dir=dir+1;game.stair_origin=from;game.stair_lower=!from;
+  game.stair_start_x=50;game.stair_start_y=50-LINK_ORIGIN_Y;
+  game.stair_end=(dir==DIR_UP||dir==DIR_LEFT)?18:82;
+  float previous=stereo_offset_profile(1,1,stereo_plane(from,18),1,true);
+  for(int step=0;step<=32;step++){
+   const float along=50+(game.stair_end-50)*step/32;
+   game.p.x=along;game.p.y=along-LINK_ORIGIN_Y;unchanged=game;
+   const float depth=stereo_link_plane(&game);
+   const float shift=stereo_offset_profile(1,1,depth,1,true);
+   if(!step)eq(shift,stereo_offset_profile(1,1,stereo_plane(from,18),1,true));
+   if(step==32)eq(shift,stereo_offset_profile(1,1,stereo_plane(!from,18),1,true));
+   assert(fabsf(shift-previous)<.061f);
+   if(step)assert(from?shift<=previous:shift>=previous);
+   previous=shift;assert(!memcmp(&game,&unchanged,sizeof game));
+  }
+ }
+ float normal_gap=stereo_offset(1,1,stereo_plane(true,0),1)-stereo_offset(1,1,stereo_plane(false,0),1);
+ float strong_gap=stereo_offset_profile(1,1,stereo_plane(true,0),1,true)-stereo_offset_profile(1,1,stereo_plane(false,0),1,true);
+ eq(strong_gap,1.7f*normal_gap);assert(strong_gap>normal_gap);
+ return 0;
+}
+'''
+        source = HERE.parent / 'source'
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            (path / 'test.c').write_text(code)
+            subprocess.run(['cc','-Wall','-Wextra','-Werror','-I',str(source),str(path / 'test.c'),str(source / 'stereo.c'),'-lm','-o',str(path / 'test')],check=True)
+            subprocess.run([str(path / 'test')],check=True)
+
     def test_depths_and_staircases(self):
         code = r'''
 #include "stereo.h"

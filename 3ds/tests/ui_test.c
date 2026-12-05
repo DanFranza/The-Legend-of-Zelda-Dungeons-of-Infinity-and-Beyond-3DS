@@ -17,7 +17,7 @@ static UiAction tap(Ui *u, Game *g, uint32_t pressed)
 /* What the front end is given to show of the settings. */
 static FrontSettings shown(const Ui *u)
 {
-	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen, u->fixed_camera };
+	FrontSettings st = { u->sfx_vol, u->music_vol, u->crt, u->keys, u->widescreen, u->fixed_camera, u->hires_2d, u->strong_3d };
 	return st;
 }
 
@@ -461,13 +461,24 @@ static void front_tests(Ui *u, Game *g)
 	CHECK(tap(u, g, UI_OK)==ACT_VOLUME && u->widescreen);
 	CHECK(tap(u, g, UI_LEFT)==ACT_VOLUME && !u->widescreen);
 	tap(u,g,UI_DOWN);
-	CHECK(front_count(FM_SETTINGS)==6 && f->sel_side==5 && !u->fixed_camera);
+	CHECK(front_count(FM_SETTINGS)==8 && f->sel_side==5 && !u->fixed_camera);
 	CHECK(tap(u,g,UI_OK)==ACT_VOLUME && u->fixed_camera && !u->widescreen);
 	CHECK(tap(u,g,UI_LEFT)==ACT_VOLUME && !u->fixed_camera);
 	CHECK(tap(u,g,UI_RIGHT)==ACT_VOLUME && u->fixed_camera);
 	CHECK(tap(u,g,UI_OK)==ACT_VOLUME && !u->fixed_camera);
+	tap(u,g,UI_DOWN);
+	CHECK(f->sel_side==6 && !strcmp(front_item(FM_SETTINGS,6),"800px 2D") && !u->hires_2d);
+	CHECK(tap(u,g,UI_OK)==ACT_VOLUME && u->hires_2d && !u->fixed_camera);
+	CHECK(tap(u,g,UI_LEFT)==ACT_VOLUME && !u->hires_2d);
+	CHECK(tap(u,g,UI_RIGHT)==ACT_VOLUME && u->hires_2d);
+	CHECK(tap(u,g,UI_OK)==ACT_VOLUME && !u->hires_2d);
+	tap(u,g,UI_DOWN);
+	CHECK(f->sel_side==7 && !strcmp(front_item(FM_SETTINGS,7),"3D depth") && u->strong_3d);
+	CHECK(tap(u,g,UI_LEFT)==ACT_VOLUME && !u->strong_3d);
+	CHECK(tap(u,g,UI_OK)==ACT_VOLUME && u->strong_3d);
+	CHECK(front_row_y(FM_SETTINGS,7)+16<=FRONT_LIST_Y+FRONT_LIST_H-6);
 	{
-		FrontSettings st = { 3, 4, false, { { 0 } }, false, false };
+		FrontSettings st = { 3, 4, false, { { 0 } }, false, false, false, true };
 		controls_defaults(&st.keys);
 		front_setting_value(&st, 1, text); CHECK(!strcmp(text, "3"));
 		front_setting_value(&st, 2, text); CHECK(!strcmp(text, "4"));
@@ -478,6 +489,10 @@ static void front_tests(Ui *u, Game *g)
 		front_setting_value(&st, 5, text); CHECK(!strcmp(text, "Follow"));
 		st.fixed_camera=true;
 		front_setting_value(&st, 5, text); CHECK(!strcmp(text, "Fixed screens"));
+		front_setting_value(&st,6,text); CHECK(!strcmp(text,"Off"));
+		st.hires_2d=true;front_setting_value(&st,6,text); CHECK(!strcmp(text,"On"));
+		front_setting_value(&st,7,text); CHECK(!strcmp(text,"Strong"));
+		st.strong_3d=false;front_setting_value(&st,7,text); CHECK(!strcmp(text,"Normal"));
 	}
 	tap(u, g, UI_BACK);
 	CHECK(f->side == FM_NONE && f->main == FM_OPTIONS && f->sel_main == 2);
@@ -735,6 +750,16 @@ int main(void)
 	CHECK(u.screen==SCR_PAUSE && u.fixed_camera);
 	ui_step(&u,&g,UI_OK);u.cursor=OPT_CAMERA;
 	CHECK(ui_step(&u,&g,UI_OK)==ACT_VOLUME && !u.fixed_camera);
+	ui_step(&u,&g,UI_DOWN);CHECK(u.cursor==OPT_HIRES && !u.hires_2d);
+	CHECK(ui_step(&u,&g,UI_OK)==ACT_VOLUME && u.hires_2d && !u.fixed_camera);
+	CHECK(ui_step(&u,&g,UI_LEFT)==ACT_VOLUME && !u.hires_2d);
+	CHECK(ui_step(&u,&g,UI_RIGHT)==ACT_VOLUME && u.hires_2d);
+	ui_step(&u,&g,UI_DOWN);CHECK(u.cursor==OPT_DEPTH && u.strong_3d);
+	CHECK(ui_step(&u,&g,UI_OK)==ACT_VOLUME && !u.strong_3d && u.hires_2d);
+	CHECK(ui_step(&u,&g,UI_RIGHT)==ACT_VOLUME && u.strong_3d);
+	CHECK(ui_step(&u,&g,UI_LEFT)==ACT_VOLUME && !u.strong_3d);
+	ui_step(&u,&g,UI_BACK);CHECK(u.screen==SCR_PAUSE && u.hires_2d && !u.strong_3d);
+	ui_step(&u,&g,UI_OK);u.cursor=OPT_DEPTH;
 	ui_step(&u, &g, UI_DOWN);
 	CHECK(u.cursor == OPT_BACK && ui_step(&u, &g, UI_RIGHT) == ACT_NONE && u.crt);
 	ui_step(&u, &g, UI_OK);
@@ -982,11 +1007,11 @@ int main(void)
 
 	/* settings persist and bad files are ignored */
 	ui_init(&u, 0);
-	u.sfx_vol = 3; u.music_vol = 9; u.crt = false; u.widescreen = true; u.fixed_camera = true;
+	u.sfx_vol = 3; u.music_vol = 9; u.crt = false; u.widescreen = true; u.fixed_camera = true; u.hires_2d=true; u.strong_3d=false;
 	CHECK(ui_settings_save(&u, "/tmp/doi_settings.bin"));
 	static Ui v;
 	ui_init(&v, 0);
-	CHECK(v.crt && !v.widescreen && !v.fixed_camera && ui_settings_load(&v, "/tmp/doi_settings.bin") && v.sfx_vol == 3 && v.music_vol == 9 && !v.crt && v.widescreen && v.fixed_camera);
+	CHECK(v.crt && !v.widescreen && !v.fixed_camera && !v.hires_2d && v.strong_3d && ui_settings_load(&v, "/tmp/doi_settings.bin") && v.sfx_vol == 3 && v.music_vol == 9 && !v.crt && v.widescreen && v.fixed_camera && v.hires_2d && !v.strong_3d);
 	u.fixed_camera=false;
 	CHECK(ui_settings_save(&u,"/tmp/doi_settings.bin") && ui_settings_load(&v,"/tmp/doi_settings.bin") && !v.fixed_camera && v.widescreen);
 	u.fixed_camera=true;
@@ -1003,6 +1028,13 @@ int main(void)
 	display = fopen("/tmp/doi_settings.bin", "r+b");
 	fseek(display,8+2*CV_COUNT,SEEK_SET);fputc(0,display);fclose(display);
 	CHECK(ui_settings_load(&v,"/tmp/doi_settings.bin") && !v.fixed_camera);
+	/* Corrupt either new byte: reject atomically, without changing preferences. */
+	for(int byte=8+2*CV_COUNT+1;byte<=8+2*CV_COUNT+2;byte++){
+		display=fopen("/tmp/doi_settings.bin","r+b");fseek(display,byte,SEEK_SET);fputc(2,display);fclose(display);
+		CHECK(!ui_settings_load(&v,"/tmp/doi_settings.bin") && v.hires_2d && !v.strong_3d && !v.fixed_camera && v.sfx_vol==3);
+		display=fopen("/tmp/doi_settings.bin","r+b");fseek(display,byte,SEEK_SET);fputc(byte==8+2*CV_COUNT+1,display);fclose(display);
+		CHECK(ui_settings_load(&v,"/tmp/doi_settings.bin") && v.hires_2d && !v.strong_3d);
+	}
 	/* settings written before the CRT option (byte 6 zero) load with it on */
 	FILE *old = fopen("/tmp/doi_settings.bin", "r+b");
 	fseek(old, 6, SEEK_SET); fputc(0, old); fclose(old);
@@ -1026,15 +1058,19 @@ int main(void)
 	f = fopen("/tmp/doi_settings.bin", "rb");
 	const size_t size = fread(raw, 1, sizeof raw, f);
 	fclose(f);
-	CHECK(size == 8 + 2 * CV_COUNT + 1);
+	CHECK(size == 8 + 2 * CV_COUNT + 3);
 	ui_init(&v, 0);
 	CHECK(ui_settings_load(&v, "/tmp/doi_settings.bin") && v.keys.mask[CV_SWORD] == 1u << PAD_Y && controls_valid(&v.keys) && v.fixed_camera);
+	/* v58/v59 retain Camera, while 800px and depth use their defaults. */
+	f=fopen("/tmp/doi_settings.bin","wb");fwrite(raw,1,size-2,f);fclose(f);
+	v.hires_2d=true;v.strong_3d=false;
+	CHECK(ui_settings_load(&v,"/tmp/doi_settings.bin") && v.fixed_camera && !v.hires_2d && v.strong_3d);
 	/* The previous full format has bindings but no camera byte: follow is its default. */
-	f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(raw,1,size-1,f); fclose(f);
-	CHECK(ui_settings_load(&v,"/tmp/doi_settings.bin") && v.keys.mask[CV_SWORD]==1u<<PAD_Y && !v.fixed_camera);
+	f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(raw,1,size-3,f); fclose(f);
+	CHECK(ui_settings_load(&v,"/tmp/doi_settings.bin") && v.keys.mask[CV_SWORD]==1u<<PAD_Y && !v.fixed_camera && !v.hires_2d && v.strong_3d);
 	v.fixed_camera=true;
 	f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(raw, 1, 8, f); fclose(f);
-	CHECK(ui_settings_load(&v, "/tmp/doi_settings.bin") && controls_is_default(&v.keys) && !v.fixed_camera);
+	CHECK(ui_settings_load(&v, "/tmp/doi_settings.bin") && controls_is_default(&v.keys) && !v.fixed_camera && !v.hires_2d && v.strong_3d);
 	{
 		/* the file from before Map, Strafe and HUD (one byte per control) loads through the migration */
 		const uint8_t old_five[5] = { 1u << PAD_Y, 1u << PAD_A, 1u << PAD_X, (1u << PAD_L) | (1u << PAD_R), 1u << PAD_SELECT };
@@ -1043,7 +1079,7 @@ int main(void)
 		memcpy(legacy + 8, old_five, 5);
 		f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(legacy, 1, sizeof legacy, f); fclose(f);
 		ui_init(&v, 0);v.fixed_camera=true;
-		CHECK(ui_settings_load(&v, "/tmp/doi_settings.bin") && v.keys.mask[CV_SWORD] == 1u << PAD_Y && v.keys.mask[CV_CYCLE] == ((1u << PAD_ZL) | (1u << PAD_ZR)) && controls_valid(&v.keys) && !v.fixed_camera);
+		CHECK(ui_settings_load(&v, "/tmp/doi_settings.bin") && v.keys.mask[CV_SWORD] == 1u << PAD_Y && v.keys.mask[CV_CYCLE] == ((1u << PAD_ZL) | (1u << PAD_ZR)) && controls_valid(&v.keys) && !v.fixed_camera && !v.hires_2d && v.strong_3d);
 		legacy[8] = 0;
 		f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(legacy, 1, sizeof legacy, f); fclose(f);
 		ui_init(&v, 0);
@@ -1056,7 +1092,7 @@ int main(void)
 	raw[8 + 2 * CV_SWORD] = raw[8 + 2 * CV_ACTION]; raw[8 + 2 * CV_SWORD + 1] = raw[8 + 2 * CV_ACTION + 1];
 	f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(raw, 1, size, f); fclose(f);
 	CHECK(!ui_settings_load(&v, "/tmp/doi_settings.bin"));
-	f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(raw, 1, size - 2, f); fclose(f);
+	f = fopen("/tmp/doi_settings.bin", "wb"); fwrite(raw, 1, size - 1, f); fclose(f);
 	CHECK(!ui_settings_load(&v, "/tmp/doi_settings.bin"));
 
 		/* arcade: reached from the pause menu, B leaves each machine */

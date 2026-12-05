@@ -5,23 +5,29 @@
 #error DOI_PERF_PROBE requires DOI_AUTOPLAY
 #endif
 #include "game_int.h"
+#ifdef DOI_DISPLAY_PROBE
+#define PERF_SPAN 30
+#else
+#define PERF_SPAN 180
+#endif
+#define PERF_LIMIT (8*3*PERF_SPAN)
 static unsigned perf_frame,perf_stage;
 static float perf_stereo;
 static double perf_step_ms,perf_prepare_ms,perf_draw_ms;
 static FILE *perf_file;
 static void perf_setup(Game *g,Ui *u)
 {
- if(perf_frame>=8*3*180){u->screen=SCR_PAUSE;return;}
- if(!perf_file && perf_frame<8*3*180){
+ if(perf_frame>=PERF_LIMIT){u->screen=SCR_PAUSE;return;}
+ if(!perf_file && perf_frame<PERF_LIMIT){
 #ifdef DOI_PERF_AFTER
   perf_file=fopen(DATA_DIR "/performance-v54-after.csv","w");
 #else
   perf_file=fopen(DATA_DIR "/performance-v54-before.csv","w");
 #endif
-  if(perf_file)fprintf(perf_file,"stage,repeat,frame,level,gw,gh,alive,step_ms,prepare_ms,draw_ms,gpu_ms,flushes,linear_free\n");
+  if(perf_file)fprintf(perf_file,"stage,repeat,frame,level,gw,gh,alive,step_ms,prepare_ms,draw_ms,gpu_ms,flushes,linear_free,columns,stereo,vram_free\n");
  }
- const unsigned stage=perf_frame/180;
- if(perf_frame%180==0){
+ const unsigned stage=perf_frame/PERF_SPAN;
+ if(perf_frame%PERF_SPAN==0){
   perf_stage=stage%8;
   const bool big=(perf_stage%4)>=2, crowded=(perf_stage%2)!=0;
   game_begin(g,0,0,41);
@@ -45,19 +51,24 @@ static void perf_setup(Game *g,Ui *u)
   g->intro=g->fade=g->auto_t=0;g->name_show=false;g->dlg.active=false;g->boss.alive=false;
   u->screen=SCR_PLAY;u->widescreen=true;
   perf_stereo=perf_stage>=4?1:0;
+#ifdef DOI_DISPLAY_PROBE
+  /* Repeat 400 -> 800 -> stereo -> 800 with both room sizes. */
+  u->hires_2d=perf_stage%4==1 || perf_stage%4==3;
+  u->strong_3d=true;perf_stereo=perf_stage%4==2?1:0;
+#endif
  }
  g->p.hurt=999;g->p.hp=g->p.maxhp;
 }
 static void perf_record(const Game *g)
 {
- if(perf_file && perf_frame<8*3*180 && perf_frame%180>=30){
+ if(perf_file && perf_frame<PERF_LIMIT && perf_frame%PERF_SPAN>=PERF_SPAN/6){
   int alive=0;for(int n=0;n<MAX_ENEMIES;n++)alive+=g->enemies[n].alive;
   const DunRoom *r=&g->dun.rooms[g->dun.map[g->cy][g->cx]];
-  fprintf(perf_file,"%u,%u,%u,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%u,%lu\n",perf_stage,perf_frame/(8*180),perf_frame%180,g->level,r->gw,r->gh,alive,perf_step_ms,perf_prepare_ms,perf_draw_ms,C3D_GetDrawingTime(),perf_flushes,linearSpaceFree());
-  if(perf_frame%180==179)fflush(perf_file);
+  fprintf(perf_file,"%u,%u,%u,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%u,%lu,%u,%u,%lu\n",perf_stage,perf_frame/(8*PERF_SPAN),perf_frame%PERF_SPAN,g->level,r->gw,r->gh,alive,perf_step_ms,perf_prepare_ms,perf_draw_ms,C3D_GetDrawingTime(),perf_flushes,linearSpaceFree(),g_screen_columns,g_display.mode==DISPLAY_STEREO,vramSpaceFree());
+  if(perf_frame%PERF_SPAN==PERF_SPAN-1)fflush(perf_file);
  }
  perf_frame++;
- if(perf_file && perf_frame==8*3*180){fclose(perf_file);perf_file=NULL;}
+ if(perf_file && perf_frame==PERF_LIMIT){fclose(perf_file);perf_file=NULL;}
 }
 #endif
 
