@@ -9,7 +9,7 @@ settings or **Pause → Options** to compare the moving camera with a single
 fixed cell. The full room height stays visible with natural proportions and
 black borders. **Follow** restores continuous tracking. This is a comparison
 option; remaining lines on physical hardware have not all been explained.
-[Validation and limits](3ds/docs/FIDELITY-V58.md). [CIA](doi3ds.cia), [3DSX](doi3ds.3dsx).
+[Validation and limits](3ds/docs/FIDELITY-V58.md). [CIA](doi3ds.cia), [3DSX](doi3ds.3dsx), [FBI QR code](QR-FBI-Zelda-DOI-v58.png).
 
 **v57 — One-pixel room seams and chest interaction.** Adjacent cell masks
 now project each shared edge identically. A chest already in front of Link
