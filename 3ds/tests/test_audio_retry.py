@@ -67,10 +67,12 @@ int main(void){
  clock_ms+=2000;io_fail=false;audio_music(MUS_DUNGEON3);assert(g_track==MUS_DUNGEON3);
  oom=true;for(int i=0;i<60;i++)audio_loop(MUS_WATERFALL);
  failed=allocations;assert(g_loop_track==MUS_NONE);
- for(int i=0;i<60;i++)audio_loop(MUS_WATERFALL);assert(allocations==failed);
+ for(int i=0;i<60;i++){audio_loop(MUS_WATERFALL);}
+ assert(allocations==failed);
  clock_ms+=2000;oom=false;audio_loop(MUS_WATERFALL);assert(g_loop_track==MUS_WATERFALL && allocations==failed+1);
  audio_loop_release();io_fail=true;audio_loop(MUS_RAIN);failed=allocations;
- for(int i=0;i<60;i++)audio_loop(MUS_RAIN);assert(allocations==failed);
+ for(int i=0;i<60;i++){audio_loop(MUS_RAIN);}
+ assert(allocations==failed);
  clock_ms+=2000;io_fail=false;audio_loop(MUS_RAIN);assert(g_loop_track==MUS_RAIN);
  oom=true;audio_music(MUS_DUNGEON1);failed=allocations;
  audio_music(MUS_NONE);audio_music(MUS_DUNGEON1);assert(allocations==failed+1);

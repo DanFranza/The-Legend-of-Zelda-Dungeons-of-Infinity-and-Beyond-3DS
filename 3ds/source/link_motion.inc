@@ -398,7 +398,7 @@ const char *game_door_probe_name(DoorProbe reason)
 {
 	static const char *const names[DOOR_PROBE_COUNT]={"ready","not-near","no-opening","other-floor","key-lock","sealed",
 	    "edge-geometry","no-destination","carrying-at-exit","approach-obstacle"};
-	return reason>=0 && reason<DOOR_PROBE_COUNT?names[reason]:"unknown";
+	return (unsigned)reason<DOOR_PROBE_COUNT?names[reason]:"unknown";
 }
 
 /* Approaching an unopened chest from the south means facing its front,

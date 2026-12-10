@@ -6789,9 +6789,12 @@ static void cape_enemy_cases(void)
 		g.p.cape_on = false; enemy_update(&g, e); CHECK(e->vx != 0 || e->vy != 0); g.p.cape_on = true;
 	}
 	quiet(&g); Enemy *m = put(&g, 0, EN_MEDUSA, 160, 100); m->alarm[0] = 1;
-	enemy_update(&g, m); int shots = 0; for (int i = 0; i < MAX_SHOTS; i++) shots += g.shots[i].alive; CHECK(shots == 0);
+	enemy_update(&g, m); int shots = 0;
+	for (int i = 0; i < MAX_SHOTS; i++) { shots += g.shots[i].alive; }
+	CHECK(shots == 0);
 	g.p.cape_on = false; m->alarm[0] = 1; enemy_update(&g, m);
-	for (int i = 0; i < MAX_SHOTS; i++) shots += g.shots[i].alive; CHECK(shots == 1);
+	for (int i = 0; i < MAX_SHOTS; i++) { shots += g.shots[i].alive; }
+	CHECK(shots == 1);
 	quiet(&g); g.p.cape_on = true; Enemy *w = put(&g, 0, EN_WIZZROBE, 140, 100); w->state = ES_SLEEP; w->alarm[0] = 1;
 	enemy_update(&g, w); CHECK(w->state == ES_SLEEP && w->alarm[0] > 0);
 	g.p.cape_on = false; w->alarm[0] = 1; enemy_update(&g, w); CHECK(w->state == ES_WAKE);

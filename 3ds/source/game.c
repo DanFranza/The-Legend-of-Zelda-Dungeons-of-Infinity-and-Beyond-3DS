@@ -4827,7 +4827,7 @@ static Reward reward_make(const Game *g, int cls, int pool, uint32_t h, const Re
 	case 23: r.variant = kinstone_pick_color(h); break;
 	case 33: {
 		static const uint8_t count[] = {3,3,3,4,4,5};
-		r.variant = pool == REWARD_TREASURES ? 2 : pool == REWARD_MAGIC ? h % 2 : orb_pick_variant(h);
+		r.variant = pool == REWARD_TREASURES ? 2 : pool == REWARD_MAGIC ? (int)(h % 2) : orb_pick_variant(h);
 		const bool large_stack = pool == REWARD_CHEST || pool == REWARD_LARGE || pool == REWARD_SHOP ||
 		    pool == REWARD_MAGIC || pool == REWARD_KIN_GREEN;
 		r.amount = r.variant == 2 ? 1 : large_stack ? count[(h >> 8) % 6] : 1 + ((h >> 8) % 6 == 5);

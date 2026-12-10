@@ -73,7 +73,8 @@ static uint8_t disk_slots;
 static char order[128];static unsigned pos;
 bool users_save(const Users *users,const char *path){
  assert(!strcmp(path,USERS_PATH));user_calls++;order[pos++]='U';
- if(user_failure)return false;persisted_stats=users->u[0].stats[0];return true;
+ if(user_failure){return false;}
+ persisted_stats=users->u[0].stats[0];return true;
 }
 bool ui_settings_save(const Ui *u,const char *path){
  (void)u;assert(!strcmp(path,SETTINGS_PATH));setting_calls++;order[pos++]='S';return !setting_failure;
@@ -83,7 +84,8 @@ void users_add_stats(Users *users,int slot,Game *g){
 }
 bool durable_remove(const char *path){
  assert(!strncmp(path,"slot",4));delete_calls++;order[pos++]='R';recover=false;
- if(delete_failure)return false;disk_slots&=(uint8_t)~(1u<<(path[4]-'0'));return true;
+ if(delete_failure){return false;}
+ disk_slots&=(uint8_t)~(1u<<(path[4]-'0'));return true;
 }
 bool durable_exists(const char *path){return (disk_slots&(1u<<(path[4]-'0')))!=0;}
 bool durable_last_recovered(void){return recover;}

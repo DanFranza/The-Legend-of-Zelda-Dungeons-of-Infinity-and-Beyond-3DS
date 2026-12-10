@@ -139,7 +139,7 @@ void prison_plan(Game *g)
 			*j=(PrisonJail){.rect=q,.cell=cell,.room=room,.type=type,.id=255,.lower=lower,.rng=rnd(&rng)|1,.dir=rnd(&rng)%2?1:-1};
 			j->timer=60+rnd(&rng)%101;
 			j->walk_x=40+(rnd(&rng)%(q.w/8-9))*8;
-			if(!type)j->id=next<14?order[next++]:11+rnd(&rng)%3;
+			if(!type)j->id=next<14?order[next++]:11+(int)(rnd(&rng)%3);
 			if(!g->prisoner_jails[cell].w || (!type && g->prisoner_jails[cell].kind==RT_JAIL_EMPTY)){
 				g->prisoner_jails[cell]=q;g->prisoner_jails[cell].kind=type?RT_JAIL_EMPTY:RT_PRISONER_JAIL;g->prisoner_id[cell]=j->id;
 			}

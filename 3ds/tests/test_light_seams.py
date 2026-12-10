@@ -50,7 +50,8 @@ static unsigned g_tick=1,builds;
 static struct {bool valid,used[8];Game cells[8];LightSet lights[2];int light_rooms[2],nlight_rooms,cx,cy;unsigned light_tick;} scene_camera;
 int game_lights(const Game *g,LightSet *s){
  builds++;light_clear(s);light_add(s,g->p.x,g->p.y,1.4f,.6f,.6f,.6f);
- if(g->tiles[0][0])light_add(s,40,40,2,.8f,.4f,.1f);return s->n;
+ if(g->tiles[0][0]){light_add(s,40,40,2,.8f,.4f,.1f);}
+ return s->n;
 }
 '''+body+r'''
 int main(void){
